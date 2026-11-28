@@ -666,8 +666,14 @@ column hangs from the ground, so with 0 the ground cooled its own down-welling f
 still falling); with 1 it settles onto the level-1 air (1493.8 K, net -> 0). Byte check here: `ATM_SFC_LDOWN=0`
 on the new build = `6796120` with `ATM_SFC_COUPLE=1 ATM_PROGNOSTIC_T=1 ATM_SFC_ACCEL=1e4`, 4 it, 4 threads, 27 of
 27 output files (every writer at 2, the restart dump included); the log differs only in the "graupel fall found"
-cell, picked by thread order at equal P. NOT YET MEASURED in this tree: the 400-it pair L1 / L0
-(python/ldown_2026-11-28, configs and binaries in place, postponed by the user to 2026-11-29).
+cell, picked by thread order at equal P. MEASURED 2026-11-28 in this tree (python/ldown_2026-11-28, 400 it from scratch, `ATM_PROGNOSTIC_T=1
+ATM_SFC_COUPLE=1 ATM_SFC_ACCEL=1e4`, 6 threads, ~2.0 h each), L1 (=1) / L0 (=0): NO DIFFERENCE beyond the last
+digits -- equator ground 358.15 -> 356.69 K in both, OLR 68.61 / 68.61 W/m2, mean T 354.284 / 354.287 K,
+precipitation equal. Here the radiative-equilibrium level-1 air and the actual one agree to < 0.1 K after the
+first 100 it (351.86 / 351.86 K), so the two Ldown are the same. The ground's own step is tiny at ACCEL 1e4
+(one iteration ~0.03 s, tau = 300 s, net +178 W/m2 gives ~2.5e-4 K per call, i.e. WARMING); the 1.46 K fall,
+all of it in the first 100 it, therefore comes from something else that writes the ground row (register
+HAD-SURF-BC's open 'what else writes the ground' point).
 
 ## `FluidPhase` -- which fluid is where, ocean included (2026-11-28), output only, `ATM_FLUID_PHASE` default 1 (=0: not written)
 
