@@ -716,6 +716,33 @@ binary before, 16 / 16 files identical; at the default 16 / 16 identical with th
 and sphere carry them); `H2O` = `WaterVapour`/1000 to 5e-9 (the output rounding); the eight sum to 1 - condensate.
 Measured here: the column is dry (H2O 0.0164 first air level, 0.0008 top), so the six change by ~2 % with height (SO2 0.01737 -> 0.01766).
 
+## `ATM_GROUND_PROBE=1` and `ATM_CONV_ADJ_GROUND` -- what wrote the ground row, and the fix (2026-11-29)
+
+**`ATM_CONV_ADJ_GROUND` is DEFAULT 1 (=0 restores); every number in this file from before it belongs to the old
+branch** where the convective adjustment runs (`ATM_PROGNOSTIC_T=1`; on the default prescribed branch the byte check below
+sees no change in 2 iterations). Ports of ATHAD `10fdd0b` (the probe) and `1e590bf` (the fix). Register row HAD-SURF-BC.
+
+`ATM_GROUND_PROBE=1` (print-only, default 0; `cAtmosphereModel.cpp`, `groundProbe()`) snapshots `t` at i = 0 at 22 named
+stages of the time loop and sums, per stage, the change since the previous stage (cos-lat mean, equator k = 0, 90N k = 0).
+`ConvectiveAdjustment.h` started its column at `i0 = 0` and wrote it back, so the ground row was mixed into the first
+air segment; it now starts at the first air row, `i0 = i_topography + 1`, and that layer's lower face is the ground.
+
+**Measured** (python/gprobe_2026-11-29 and caground_2026-11-29/probe; 100 it from scratch, `ATM_PROGNOSTIC_T=1
+ATM_SFC_COUPLE=1 ATM_SFC_ACCEL=1e4` -- the 11-28 setup in which the ground fell 1.46 K -- on `ATM_PS_FIXED=1`, 24 threads,
+11-13 min each), change of the ground row over the run, cos-lat mean:
+
+| stage | before | with the fix |
+|---|---|---|
+| `ConvectiveAdjustment` | **-1.668 K** | **0** |
+| horizontal `damp_wiggles_t` passes | -0.031 K | -0.025 K |
+| the coupled surface balance | +0.022 K | +0.021 K |
+| total | **-1.678 K** | **-0.005 K** |
+
+`bcTheta` rewrites the pole row only (+2.0 / +0.7 K at 90N, zero weight in the mean). The adjustment otherwise unchanged
+(100 % of columns, enthalpy drift 5e-16). **Byte check** (caground_2026-11-29/bytecheck.sh, 2 it from scratch, 4 threads,
+every writer at 2): `ATM_CONV_ADJ_GROUND=0` against the binary before the knob, 16 / 16 output files identical; the
+default ALSO 16 / 16 -- on the prescribed default branch the adjustment does not reach the ground in 2 iterations.
+
 ## `ATM_PS_FIXED` -- the column anchored to p_0, not to the surface temperature (2026-11-29), DEFAULT 1, =0 restores
 
 **This changes the default: every number in this file from before it belongs to the old branch.** `ThermoAtm.h`,
