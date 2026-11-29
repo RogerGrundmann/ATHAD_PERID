@@ -723,6 +723,14 @@ NH3 were a FIXED well-mixed share of the background (f_bg 0.117 / 0.031 of q_b):
 although the background opacity is 639x the lumped kappa_bg and both gases are highly soluble over this liquid,
 raining sea. Unset, nothing of it runs and the output is byte-identical to the model before (check below).
 
+**FROZEN 2026-11-29 (the user's decision): kept, default off, NOT extended.** There is no chemistry in it -- transport,
+wet removal, ocean uptake and the opacity hook, nothing else -- and no run with it on has been read for OLR,
+precipitation or the circulation, so it has no measured climate effect. Do not add species (CH4, H2, CO stay background,
+PERID-TRACE-SLOW) and do not tune the sinks. What it found stays live, and it is about the host model, not the gases:
+a mass-fraction tracer's column mass drifts with both sinks off (+0.6 % per 10 iterations; CO2 +0.072 % in the same run),
+register row PERID-TRACER-DRIFT. Unfreeze only on a decision that the precipitation rate is a physical base for a
+wet-removal rate.
+
 - **(a) `ATM_TRACE_PROG=1`** -- `so2`, `nh3` [kg/kg] on CO2's path: CO2's RHS terms (central-difference advection,
   diffusion with `sc_CO2` and the density term) in every boundary branch of `RHS_Atm_Turb.cpp`, the same in-place
   RK4 stages (clamped at 0), the radial / theta / phi / surface / pole boundary passes, the restart dump (four
