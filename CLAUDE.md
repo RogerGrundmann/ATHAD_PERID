@@ -731,6 +731,19 @@ a mass-fraction tracer's column mass drifts with both sinks off (+0.6 % per 10 i
 register row PERID-TRACER-DRIFT. Unfreeze only on a decision that the precipitation rate is a physical base for a
 wet-removal rate.
 
+**THAT DECISION IS MADE, AND IT IS NO (2026-11-29; delegated by the user, made from existing output, no new run).**
+Read from `python/ldown_2026-11-28/L0/run.log` (400 it): both inputs of the wet removal sit on caps. The production
+rates `S_r`, `S_s`, `S_g` are pinned at **+-1.000000 g/kg/s = `S_max` = 1e-3 kg/kg/s** (`cAtmosphereModel.cpp:1943`,
+justified in its comment by "the steep Andes"), against at most 5.7 g/kg of cloud water, so the condensate's turnover
+time is ~6 s -- the cap's number, not a microphysical one. The surface precipitation is **777.60 mm/d as a global
+AVERAGE and as the maximum**, i.e. 3 x 259.2 mm/d = rain, snow and graupel each on `P_max_flux` everywhere. That is
+**~81x the energetic limit** (absorbed + geothermal 270.91 W/m2 / L ~ 9.6 mm/d) and 87x the model's own evaporation
+(8.87 mm/d, which sits at that limit), while precipitable water holds at 1385.5 mm instead of emptying in under two
+days -- so the reported flux is not a mass flux the water budget honours. A rain sink built on either number removes
+gas at the caps' rate. **The trace-gas code stays frozen.** A wet-removal rate needs a precipitation that is not on
+its caps (HAD-PRECIP-CAP's question, here) or a basis that does not go through it -- e.g. the evaporation-matched
+steady state P = E, or a prescribed removal timescale; neither is written.
+
 - **(a) `ATM_TRACE_PROG=1`** -- `so2`, `nh3` [kg/kg] on CO2's path: CO2's RHS terms (central-difference advection,
   diffusion with `sc_CO2` and the density term) in every boundary branch of `RHS_Atm_Turb.cpp`, the same in-place
   RK4 stages (clamped at 0), the radial / theta / phi / surface / pole boundary passes, the restart dump (four
