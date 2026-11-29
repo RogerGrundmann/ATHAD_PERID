@@ -716,6 +716,25 @@ binary before, 16 / 16 files identical; at the default 16 / 16 identical with th
 and sphere carry them); `H2O` = `WaterVapour`/1000 to 5e-9 (the output rounding); the eight sum to 1 - condensate.
 Measured here: the column is dry (H2O 0.0164 first air level, 0.0008 top), so the six change by ~2 % with height (SO2 0.01737 -> 0.01766).
 
+## `ATM_PS_FIXED` -- the column anchored to p_0, not to the surface temperature (2026-11-29), DEFAULT 1, =0 restores
+
+**This changes the default: every number in this file from before it belongs to the old branch.** `ThermoAtm.h`,
+`densities()`, the surface anchor of the hydrostatic integration. It was `p_prev = 1e-2 r_air R_mix T_s`, which holds
+the surface DENSITY fixed and lets the surface pressure -- and with it the column's air mass -- follow the ground
+temperature; ATHAD found the same defect in its item 19 and anchors to `p_0` since. Now `p_prev = p_0` (12 500 hPa).
+The user's decision, on the measurement below. Register row PERID-TRACER-DRIFT.
+
+**Measured** (python/psfix_2026-11-29, 20 it from scratch, `ATM_TRACE_PROG=1` with both sinks off and
+`ATM_TRACE_BUDGET=1`, 24 threads, ~3 min each): column air mass drift **+1.437 % -> +0.039 %**; the SO2 tracer column
+2217.7 -> 2249.4 kg/m2 (**+1.43 %**, the air mass exactly) against 2229.4 -> 2230.1 (**+0.03 %**). In the tracer budget
+the `densities()` share goes +21.77 -> -9.13 kg/m2 and the BC passes stay at +8.87 / +8.78, so the residual is two
+shares of opposite sign that cancel; whether they are related is not shown. The CO2 monitor (a mass-weighted MEAN q,
+which divides by the air mass) barely moves, +0.0726 -> +0.0582 %: it was never measuring a column. The anchor also
+moves the starting column by 0.5 % (2217.7 against 2229.4 kg/m2 SO2 at the first print).
+Byte check (psfix_2026-11-29/bytecheck.sh, 2 it from scratch, 4 threads, every writer at 2, panorama included): the new
+binary with `ATM_PS_FIXED=0` against the knob binary unset (the old anchor; the knob's only code is a ternary around the
+old expression -- no pre-knob binary was kept), 16 / 16 output files identical; the new default against the same, 1 / 16.
+
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 
 Register row PERID-TRACE-CHEM. `atmosphere/TraceGasAtm.h` (the full derivation is its header comment). WHY: SO2 and

@@ -1552,7 +1552,14 @@ public:
                 // Surface anchor. The floor guards against a transient cold surface making
                 // the integration meaningless; 180 K is far below anything physical here.
                 double T_prev = std::max(180.0, m.t.x[0][j][k] * m.t_0);
-                double p_prev = p_sl_factor * T_prev;                   // [hPa]
+                // ATM_PS_FIXED (DEFAULT 1 since 2026-11-29, =0 restores r_air R_mix T_s; register row
+                // PERID-TRACER-DRIFT): the column is anchored to the constant p_0 -- ATHAD's item-19 repair (there
+                // p_prev = m.p_0). The surface pressure of an atmosphere is the weight of the air above it; anchored
+                // to T_s, the column's air mass followed the ground temperature, and every mass-fraction field's
+                // column mass with it. Measured (python/psfix_2026-11-29, 20 it, 24 thr): column air mass +1.437 %
+                // -> +0.039 %, the SO2 tracer column +1.43 % -> +0.03 %.
+                static const bool ps_fixed = [](){ const char* e = getenv("ATM_PS_FIXED"); return !e || atoi(e) != 0; }();
+                double p_prev = ps_fixed ? m.p_0 : p_sl_factor * T_prev;   // [hPa]
                 double q_sat_min = 1.0;                                 // cold trap, set_water only
 
                 for (int i = 0; i < m.im; i++) {
