@@ -62,6 +62,24 @@ static void damp_wiggles_t(Array& t, const std::vector<std::vector<int>>& i_topo
     AtomUtils::damp_wiggles(t, &i_air, true, false, false);
 }
 
+// ATM_C_DAMP_GROUND (default 0 = the old single call; 1 = the ground row keeps its water; register row PERID-FIRST-LAYER).
+// The same smoothing of c (set-up and moist block) pulls the ground row a quarter of the way to level 1:
+// c(0) = (3 c0 + c1) / 4 = 0.988 of saturation over the 85 C sea (calculated), just under the 0.99 that densities() needs
+// for its moist branch, so the first layer turns dry. With 1 the call is made as before and the ground row is put back
+// afterwards: every air row gets exactly the same filter from the same input. Starting the vertical pass one row higher, as
+// ATM_T_DAMP_GROUND does, would only move the problem to level 1 (0.986 of saturation there).
+static void damp_wiggles_c(Array& c, const std::vector<std::vector<int>>& i_topography)
+{
+    static const bool keep = [](){ const char* e = getenv("ATM_C_DAMP_GROUND"); return e && atoi(e) != 0; }();
+    if (!keep) { AtomUtils::damp_wiggles(c, &i_topography, true, true, true); return; }
+    std::vector<double> ground((size_t)c.jm * c.km);
+    for (int j = 0; j < c.jm; j++)
+        for (int k = 0; k < c.km; k++) ground[(size_t)j * c.km + k] = c.x[i_topography[j][k]][j][k];
+    AtomUtils::damp_wiggles(c, &i_topography, true, true, true);
+    for (int j = 0; j < c.jm; j++)
+        for (int k = 0; k < c.km; k++) c.x[i_topography[j][k]][j][k] = ground[(size_t)j * c.km + k];
+}
+
 
 using namespace std;
 using namespace tinyxml2;
@@ -1229,7 +1247,7 @@ void cAtmosphereModel::RunTimeSlice(int Ma){
 
     SaturationAdjustment(*this).run();                                  // based on the initial distribution, recomputation of the cloud water and cloud ice formation in case of saturated water vapour detected
     AtomUtils::damp_wiggles(ice,   &i_topography, true, true, true);
-    AtomUtils::damp_wiggles(c,     &i_topography, true, true, true);
+    damp_wiggles_c(c, i_topography);   // ATM_C_DAMP_GROUND (see the helper)
     AtomUtils::damp_wiggles(cloud, &i_topography, true, true, true);
 
     ThermoAtm(*this).precipitableWater();
@@ -1923,7 +1941,7 @@ cout << endl << endl << endl << "      AGCM: run_3D_loop atm ...................
                 damp_wiggles_t(t, i_topography);   // ATM_T_DAMP_GROUND: the ground row is not in the vertical pass
                 groundProbe(*this, "damp_wiggles_t (moist block)", iter_n, nm);
                 AtomUtils::damp_wiggles(ice,   &i_topography, true, true, true);
-                AtomUtils::damp_wiggles(c,     &i_topography, true, true, true);
+                damp_wiggles_c(c, i_topography);   // ATM_C_DAMP_GROUND (see the helper)
                 AtomUtils::damp_wiggles(cloud, &i_topography, true, true, true);
 
                 cloudProbe(*this, "damp_wiggles c, cloud, ice", iter_n, nm);

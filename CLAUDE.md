@@ -851,6 +851,11 @@ written starting H2O at level 20 (21.9 km, k = 87) is 9.4e-7 at the equator (bor
 0.052 and 0.049 of the border values. The top now starts ~20x too dry for its own cold trap, where the old start was far too
 wet. The drop at 18 km in the cold-start runs is therefore part condensation, part this deletion. Fix the fade first.
 
+From the zonal slice (k = 87, 8 decimals; python/preview_2026-11-30, it 20, equator; e/p_sat, old start / new start): 13.1 km
+1.34 / 1.18, 14.6 km 2.93 / 1.24, 16.2 km 13.0 / 1.19, 18.0 km 39.5 / **0.26** (these replace the rounded log values above).
+At 21.9 km the new start has ~2e-8 kg/kg, ~900x below the border value: the slice follows the moist block, and the starting
+9.4e-7 times the fade at ~218 K (0.026) is 2.4e-8 (calculated; not traced at that level).
+
 **The ~2.5 % drift: 90 % of it is `waterVapourEvaporation()` at set-up, MEASURED** with `ATM_WATER_PROBE=1` (print-only, default 0:
 the water budget before and after that routine, at set-up and in the loop; run N2). Drift against frozen weights: 0.0000 %
 before, **-2.2894 % after**; post-RK4 -2.543 % at it 10 and 20. It cuts c to saturation at levels 1-3 (`n_spread` = 3,
@@ -863,6 +868,30 @@ The reference is taken just before. In the loop the same routine adds +0.059 % p
 and is DRY in the first layer (353.08 K = 10.349 K/km), so the air is 2.3 K colder at level 1 and already holds too much
 water. The likely switch: `damp_wiggles(c)` includes the ground row, c(0) = (3 c0 + c1) / 4 = 0.988 of saturation, just under
 the 0.99 the moist branch needs. The printed columns stay dry in the first layer through it 200. Register row PERID-FIRST-LAYER.
+
+## `ATM_MOIST_CLOUDY` and `ATM_C_DAMP_GROUND` (2026-11-30), both default 0: the moist adiabat needs BOTH
+
+- **`ATM_MOIST_CLOUDY=1`** (`ThermoAtm.h`, `densities()`): vapour + cloud + ice >= q_sat also counts as saturated; the 0.99
+  vapour test stays.
+- **`ATM_C_DAMP_GROUND=1`** (`cAtmosphereModel.cpp`, `damp_wiggles_c`): the smoothing of c as before, then the ground row is put back.
+
+Byte checks (2 it, 4 threads, every writer at 2, against `01e5950`): each unset 16 / 16; controls `ATM_C_DAMP_GROUND=1` 1 / 16,
+`ATM_MOIST_CLOUDY=1` 3 / 16. 2 x 2, 20 it, 24 threads, new start, both rate fixes, `ATM_SFC_COUPLE=1` (python/cground_2026-11-30
+G0 / G1, python/moistcloudy_2026-11-30 X0 / X1, slices of G0 / G1 from python/preview_2026-11-30; `slices.py`). Latitudes (of 181,
+slice k = 87) with a dry layer below 6 km, and the equator's e/p_sat at it 20; drift against frozen weights:
+
+| | G0: both off | G1: ground | X0: cloudy | **X1: both** |
+|---|---|---|---|---|
+| dry latitudes, start / it 20 | 181 / 181 | 124 / 181 | 0 / 61 | **0 / 0** |
+| e/p_sat at 5.2 / 11.7 km | 1.07 / 1.10 | 1.16 / 1.47 | 1.13 / 1.38 | **0.98 / 0.97** |
+| e/p_sat at 14.6 / 16.2 km | 1.24 / 1.19 | 2.26 / 2.87 | 2.00 / 2.47 | **1.05 / 1.09** |
+| drift after the set-up sea step | -2.289 % | -0.713 % | +0.221 % | **+0.095 %** |
+| drift after RK4, it 20 | -2.544 % | -0.823 % | +0.070 % | **-0.016 %** |
+
+X0 starts moist everywhere, but at it 20 61 latitudes, the equator included, are dry in the lowest layer: its ground cloud prints
+0.0000 there, so the cloudy test has nothing to count (the ground row's smoothing is still on). In X1 the vapour after
+`densities()` is 0.4-2 % below saturation at levels 1-8 (cloud present; 20 it: level 8 0.983 -> 0.980, T +0.07 K), a slow change
+that 20 iterations cannot judge. The cold top is NOT fixed (the fade).
 
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 

@@ -1613,7 +1613,18 @@ public:
                         // 0.99 rather than 1.0: the profile is built from q_sat in the first
                         // place, so exact equality is a rounding coin-flip and the lapse rate
                         // would flicker between the two branches from level to level.
-                        const double gamma = (q_v_p >= 0.99 * q_s)
+                        //
+                        // ATM_MOIST_CLOUDY=1 (default 0; register row PERID-FIRST-LAYER): a cell whose vapour + cloud + ice reach
+                        // q_s is saturated too. Cloud in air below saturation evaporates until the air is saturated, so such
+                        // a parcel follows the moist adiabat. The vapour-only test turns a cloudy cell dry when its vapour is
+                        // a little below 0.99 q_s, e.g. after the smoothing of c at the ground (0.988), or when this routine
+                        // puts back a warmer T than the one SaturationAdjustment worked at; all the air above is then ~2-3 K
+                        // colder. 0 = the vapour-only test.
+                        static const bool moist_cloudy = [](){
+                            const char* e = getenv("ATM_MOIST_CLOUDY"); return e && atoi(e) != 0; }();
+                        const bool saturated = q_v_p >= 0.99 * q_s
+                            || (moist_cloudy && q_v_p + m.cloud.x[i-1][j][k] + m.ice.x[i-1][j][k] >= q_s);
+                        const double gamma = saturated
                             ? SaturationH2O::moistLapse(T_prev, p_prev, M_nw,
                                                         cp_loc, R_loc, m.g)
                             : m.g / cp_loc;
