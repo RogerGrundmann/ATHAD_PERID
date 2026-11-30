@@ -60,8 +60,8 @@ static const double X_CO2_CFG  = 0.7417;
 static const double X_N2_CFG   = 0.1590;
 static const double X_TRACE    = 0.0106;      // each of the five
 static const double R_AIR_CFG  = 16.49;       // [kg/m3]
-static const double T_SKIN     = 262.91;      // config t_skin — the isothermal top
-static const double C_DRY_TOP  = 7.59e-4;     // c_h2o_dry_top: q_sat at the cold trap
+static const double T_SKIN     = 221.08;      // config t_skin — the isothermal top
+static const double C_DRY_TOP  = 1.3e-5;      // c_h2o_dry_top: just below the driest cold trap (the pole)
 
 int main()
 {
@@ -165,30 +165,24 @@ int main()
     const double M_nw_surf = AtmMixture::M_nonwater(S.q_H2O, S.q_CO2, S.M_bg);
 
     std::printf("\n the cold trap, and the water that survives it\n");
-    // c_h2o_dry_top is NOT a literature figure here and NOT inherited: it is q_sat at the
-    // coldest point of this model's own column. printColumnProfile puts the temperature
-    // minimum at level 24 -- 14.59 km, 254.0 K, 1.2330 bar -- above which the profile is
-    // isothermal, so that is where the water content is set for everything above.
-    //
-    // ATHAD_COND's value was 0.00452 and belongs to a 60 bar / 513 K column; carried across
-    // unchanged it is 11.1x wetter than this column can hold. That fork's own README lists
-    // "the cold trap is eight times too wet" as an open item, so the fork imported a known
-    // defect -- which is exactly what a self-test is for.
-    // The trap is level 23 -- 13.57 km, 263.7 K, 1.6082 bar -- one level BELOW where the
-    // profile goes isothermal at t_skin, because q_sat keeps falling until the temperature
-    // stops falling and then rises again as pressure drops. Its position moves with t_skin:
-    // at the inherited 254.0 K it was level 24 and 4.06e-04, at the measured 262.91 it is
-    // level 23 and 7.59e-04. That coupling is why both numbers are checked here.
-    const double q_cold = SaturationH2O::saturationMassFractionAt(263.7, 1608.19, M_nw_surf);
-    check("q_sat at the cold trap [kg/kg]",           q_cold, C_DRY_TOP, 2e-2);
-    check_true("the trap is colder than the isothermal top is warm",
-               263.7 - T_SKIN < 1.0 && 263.7 > T_SKIN);
-    check_true("q_sat rises again above the trap",
-               SaturationH2O::saturationMassFractionAt(T_SKIN, 1103.05, M_nw_surf) > q_cold);
-    check("config c_h2o_dry_top matches it",          C_DRY_TOP, q_cold, 2e-2);
+    // c_h2o_dry_top is NOT a literature figure here and NOT inherited (ATHAD_COND's 0.00452
+    // belongs to a 60 bar / 513 K column). It is a set-up floor just below q_sat at the driest
+    // cold trap. The trap is the height where the column REACHES t_skin, usually between two
+    // levels (ATM_TRAP_BORDER): q_sat falls while the temperature falls and rises again above
+    // it, where the pressure drops at constant T. Border pressures: offline, from the cold-start
+    // column, zonal slice k = 87 (python/drytop_2026-11-30/border.py); the driest is the pole.
+    // It moves with t_skin (7.59e-04 at 262.91 K, 4.06e-04 at 254.0 K, equator levels).
+    const double q_cold = SaturationH2O::saturationMassFractionAt(T_SKIN, 1035.6, M_nw_surf);
+    const double q_eq   = SaturationH2O::saturationMassFractionAt(T_SKIN, 752.4, M_nw_surf);
+    check("q_sat at the driest cold trap, the pole [kg/kg]", q_cold, 1.313e-5, 2e-2);
+    check("q_sat at the equator's cold trap [kg/kg]",      q_eq,   1.807e-5, 2e-2);
+    check_true("q_sat rises again above the trap (first level at t_skin)",
+               SaturationH2O::saturationMassFractionAt(T_SKIN, 661.7, M_nw_surf) > q_eq);
+    check_true("the floor is below saturation at the driest trap", C_DRY_TOP < q_cold);
+    check_true("and within 5 % of it",                C_DRY_TOP > 0.95 * q_cold);
     check_true("and it is far drier than the sea",    q_cold < 0.05 * S.q_H2O);
     check_true("ATHAD_COND's 0.00452 would be far too wet here", 0.00452 > 5.0 * q_cold);
-    check_true("and the inherited 254 K trap value would be too dry", 4.06e-4 < 0.7 * q_cold);
+    check_true("and so would the old 262.91 K floor", 7.59e-4 > 5.0 * q_cold);
 
     // ------------------------------------------------------------------
     // 4. Why the dry adiabat cannot be used here.

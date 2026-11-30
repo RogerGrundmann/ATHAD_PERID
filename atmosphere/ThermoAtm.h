@@ -1620,6 +1620,22 @@ public:
 
                         const double T_ad = T_prev - gamma * dz;
 
+                        // ATM_TRAP_BORDER (DEFAULT 1 since 2026-11-30, =0 restores; the user's point) -- THE COLD TRAP IS WHERE
+                        // THE COLUMN REACHES t_skin, NOT THE FIRST MODEL LEVEL THAT IS AT t_skin. The adiabat crosses t_skin
+                        // between two levels, at a higher pressure than the level above it, and water has to pass that point: q_sat
+                        // there limits everything above. From levels alone the limit was 1-43 % too high and jumped with the level
+                        // number (1.54e-5 -> 2.24e-5 kg/kg between 62 and 61 deg). Set-up sweep only. Same lapse rate and
+                        // hydrostatic step as the layer, stopped at the crossing; T and p at the levels do not change here.
+                        static const bool trap_border = [](){
+                            const char* e = getenv("ATM_TRAP_BORDER"); return !e || atoi(e) != 0; }();
+                        if (trap_border && set_water_profile && T_prev > m.t_skin && T_ad < m.t_skin) {
+                            const double dz_b = (T_prev - m.t_skin) / gamma;
+                            const double p_b  = p_prev * exp(-m.g * dz_b / (R_loc * 0.5 * (T_prev + m.t_skin)));
+                            const double q_b  = SaturationH2O::saturationMassFractionAt(
+                                                    m.t_skin, p_b, AtmMixture::M_nonwater(q_v, q_c, M_bg));
+                            if (q_b < q_sat_min) q_sat_min = q_b;
+                        }
+
                         // Isothermal once the adiabat drops below the radiative skin value.
                         // ATM_PROGNOSTIC_T=1 (see prognosticT()): keep the computed temperature in the time loop.
                         T_i = (in_time_loop && prognosticT())

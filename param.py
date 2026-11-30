@@ -157,31 +157,32 @@ def main():
             # T_skin = T_eff/2^(1/4). ATM_SKIN_GREY=0 restores the old branch.
             #
             # So this default and everything the fixed point relaxes it to used to be 2^(1/4)
-            # too warm. THE STARTING VALUE BELOW IS STILL DERIVED BY THE OLD FORMULA and has not
-            # been re-derived for this tree. The effect size here is UNMEASURED — ATHAD is 250
-            # bar and this is a different column, so the defect transfers and the magnitude does
-            # not. Making the
+            # too warm. THE STARTING VALUE BELOW FOLLOWS THE F/2 FORMULA SINCE 2026-11-30 (it was
+            # 262.91 K, the F value; see there). Making the
             # OLR a genuine prediction requires letting the top find its own temperature
             # radiatively instead of having it prescribed. See the README.
             #
             # It replaces the inherited t_00 = 236.15 K ("-37 C"), which was Earth's
             # tropopause temperature and landed near the right range here by coincidence.
             # ATHAD_PERID: MEASURED, not inherited. t_skin is a fixed point of the absorbed
-            # flux -- sigma*T^4 = (1-albedo)*SW + geothermal -- so it cannot be set by hand
-            # without being circular. Run 20 iterations and the model relaxes it to 262.91 K
-            # from ITS OWN albedo of 0.4994 (absorbed + geothermal 270.91 W/m2); the config now
-            # starts there instead of at ATHAD's inherited 254.0, which was 8.9 K off and moved
-            # the cold trap with it.
+            # flux -- sigma*T^4 = ((1-albedo)*SW + geothermal)/2, item 67 -- so the start is where
+            # the model itself settles: 221.08 K (its albedo 0.4995, absorbed + geothermal 270.90 W/m2).
+            #
+            # UNTIL 2026-11-30 IT STARTED AT 262.91 K, the same fixed point WITHOUT the 1/2 (262.91 =
+            # 221.08 * 2^(1/4)). It relaxed to 221 K within 20 iterations, but the water did not: the top
+            # had been filled at the q_sat of 262.91 K and ended 38x above saturation at 18 km, because
+            # RK4 restarts from saved copies that never see the colder column (python/drytop_2026-11-30,
+            # register rows PERID-DRY-TOP and HAD-RK-BASE). Change it only together with c_h2o_dry_top.
             #
             # THE ALBEDO IN THAT FIXED POINT IS 0.4994 = albedo_cloud, WHICH ANSWERS AN OPEN
             # QUESTION: this atmosphere holds 17x less water than ATHAD_COND's, so the cloud
             # deck might not have been total -- and it is. albedo_surface is therefore not a
             # lever here either, for the same reason as in the sibling.
-            ('t_skin', 'ATHAD: starting radiative-equilibrium temperature of the optically thin top, in K', 'double', 262.91),
+            ('t_skin', 'ATHAD: starting radiative-equilibrium temperature of the optically thin top, in K', 'double', 221.08),
 
             # ATHAD: under-relaxation of the t_skin fixed-point iteration, per radiation call.
             #
-            #     sigma*t_skin^4 = (1 - albedo_mean)*SW_mean + geothermal_flux
+            #     sigma*t_skin^4 = ((1 - albedo_mean)*SW_mean + geothermal_flux)/2   (ATM_SKIN_GREY=0: without the /2)
             #
             # with albedo_mean the model's OWN cos(latitude)-weighted albedo, built by
             # MultiLayerRadiation from the condensate the model actually made. Set to 0 to
@@ -697,9 +698,7 @@ def main():
             # with SO2 is oxidised; NH3 and CH4 at 1.4 % each do not belong in it. SO2 is the
             # only trace, at the stated ~1 %.
             #
-            # STILL INHERITED AND NOT RE-DERIVED: c_h2o_dry_top (water above the cold trap) is
-            # ATHAD_COND's 0.00452 and belongs to a 60 bar column. Redo it before quoting any
-            # cold-trap or humidity number.
+            # c_h2o_dry_top (water above the cold trap) is derived from this column, see there.
             # ==================================================================
             ('x_H2O', 'ATHAD_COND: mole fraction of H2O at the sea surface (saturated: p_sat(T_surf)/p_0)', 'double', 0.0463),
             ('x_CO2', 'ATHAD_COND: mole fraction of CO2 at the sea surface (dry ratio, after the traces take 7 %)', 'double', 0.7417),
@@ -786,23 +785,22 @@ def main():
             ('c_0', 'ATHAD_COND: reference water vapour mass fraction at the sea surface in kg/kg', 'double', 0.0212),
 
             # ATHAD_PERID: the water that survives above the cold trap, as a MASS fraction —
-            # DERIVED FROM THIS COLUMN, not inherited. The model's own printColumnProfile puts
-            # the temperature minimum at level 24, 14.59 km, 254.0 K, 1.2330 bar (the profile is
-            # isothermal above it), and q_sat there is 3.949e-04 — the least water the column can
-            # hold anywhere, which is what "survives the cold trap" means.
+            # DERIVED FROM THIS COLUMN, not inherited. It is the floor under the saturation profile
+            # at set-up ONLY (ThermoAtm::densities(true), initWaterWapour): c = max(running minimum of
+            # q_sat, floor). Nothing re-applies it in the time loop.
             #
-            # The inherited ATHAD_COND value was 0.00452, i.e. 11.1x wetter than this column
-            # permits, because it belongs to a 60 bar / 513 K world. ATHAD_COND's own README
-            # already carries "the cold trap is eight times too wet" as an open item; forking
-            # imported that defect and made it worse. initWaterWapour() uses this as the floor
-            # under the saturation profile and the height where the two cross IS the cold trap,
-            # so an over-wet floor moves a computed quantity.
+            # The cold trap is the height where the column REACHES t_skin, usually between two levels
+            # (ATM_TRAP_BORDER, default 1, puts q_sat at that pressure into the running minimum, per
+            # column). With t_skin = 221.08 K, q_sat there is 1.81e-05 at the equator (0.752 bar) and
+            # falls smoothly to 1.31e-05 at the pole (1.036 bar) (offline, from the cold-start column,
+            # zonal slice k = 87). 1.3e-05 is just below the least, so the floor has no effect and
+            # each column sets its own limit. The first model LEVEL at t_skin (ATM_TRAP_BORDER=0) gives
+            # 1.5e-05 to 2.2e-05, which jumps with the level number.
             #
-            # SENSITIVE TO t_skin, which sets the minimum temperature, and that coupling was
-            # exercised rather than assumed: at the inherited t_skin = 254.0 the trap sat at
-            # level 24 with q_sat = 4.06e-04; at the measured 262.91 it moves to level 23 and
-            # 7.59e-04, a factor of 1.9 for 8.9 K. Settle t_skin before quoting this.
-            ('c_h2o_dry_top', 'ATHAD_COND: water vapour mass fraction above the cold trap in kg/kg', 'double', 7.59e-4),
+            # SENSITIVE TO t_skin: 4.06e-04 at 254.0 K, 7.59e-04 at 262.91 K (both equator levels), 1.3e-05 here.
+            # Derive it again whenever t_skin or the surface changes (python/drytop_2026-11-30/border.py). History: ATHAD_COND's 0.00452
+            # was inherited first; 7.59e-04 was the default until 2026-11-30.
+            ('c_h2o_dry_top', 'ATHAD_COND: water vapour mass fraction above the cold trap in kg/kg', 'double', 1.3e-5),
 
             # ATHAD_COND: the CO2 field is a MASS FRACTION, not ppm. At 62% by mass at the
             # sea surface, ppm is meaningless. This epoch has no biosphere and no vegetation;

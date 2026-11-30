@@ -21,7 +21,7 @@
         <t_surf_equator>358.15</t_surf_equator>  <!-- ATHAD_COND: prescribed sea-surface temperature at the equator in K(double) -->
         <t_surf_pole>348.15</t_surf_pole>  <!-- ATHAD_COND: prescribed sea-surface temperature at the poles in K(double) -->
         <cosmo_lapse_fraction>1.0</cosmo_lapse_fraction>  <!-- ATHAD: near-surface lapse rate as a fraction of the dry adiabat; 1.0 = dry adiabat(double) -->
-        <t_skin>262.91</t_skin>  <!-- ATHAD: starting radiative-equilibrium temperature of the optically thin top, in K(double) -->
+        <t_skin>221.08</t_skin>  <!-- ATHAD: starting radiative-equilibrium temperature of the optically thin top, in K(double) -->
         <t_skin_relax>0.25</t_skin_relax>  <!-- ATHAD: relaxation of the t_skin fixed point per radiation call; 0 = hold t_skin fixed(double) -->
         <r_air>16.49</r_air>  <!-- ATHAD_COND: reference density of the atmospheric mixture at the sea surface in kg/m³(double) -->
         <r_0_water>997.0</r_0_water>  <!-- reference density of fresh water in kg/m3(double) -->
@@ -109,7 +109,7 @@
         <t_000>253.15</t_000>  <!-- temperature in K compare to -20°C(double) -->
         <s_0>274515.75</s_0>  <!-- entropy at 0°C, cp_l * t_0 in J/kg(double) -->
         <c_0>0.0212</c_0>  <!-- ATHAD_COND: reference water vapour mass fraction at the sea surface in kg/kg(double) -->
-        <c_h2o_dry_top>0.000759</c_h2o_dry_top>  <!-- ATHAD_COND: water vapour mass fraction above the cold trap in kg/kg(double) -->
+        <c_h2o_dry_top>1.3e-05</c_h2o_dry_top>  <!-- ATHAD_COND: water vapour mass fraction above the cold trap in kg/kg(double) -->
         <co2_0>0.831</co2_0>  <!-- ATHAD_COND: reference CO2 mass fraction at the sea surface in kg/kg(double) -->
         <co2_scale>1.0</co2_scale>  <!-- multiplier applied to the whole CO2 field for sensitivity experiments (1.0 = field as built; 2.0 = doubled CO2)(double) -->
         <c_ocean>70</c_ocean>  <!-- ATHAD: surface water vapour as a fraction of the saturation value, in %(double) -->

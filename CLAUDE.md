@@ -89,9 +89,10 @@ By mass the background is N₂ 0.768, SO₂ 0.117, CO 0.051, NH₃ 0.031, CH₄ 
 **Σf_i·κ_i = 6.39e-04, 639× the lumped `kappa_bg`** — item 60's per-species split doing its work
 on a third composition.
 
-**The cold-trap floor is derived from this column, not inherited**: `c_h2o_dry_top` = 4.06e-04,
-the `q_sat` minimum at level 24 (14.59 km, 254.0 K, 1.233 bar) where the profile goes isothermal.
-ATHAD_COND's 0.00452 is **11.1× wetter than this column can hold**.
+**The cold-trap floor is derived from this column, not inherited**: `c_h2o_dry_top` = 1.3e-05
+since 2026-11-30 (a set-up floor only), just below `q_sat` where the driest column (the pole, 1.036 bar) reaches
+`t_skin` = 221.08 K; see "The cold start" below. It was 7.59e-04 (262.91 K), before that 4.06e-04 (254.0 K).
+ATHAD_COND's 0.00452 is far wetter than this column can hold.
 
 Only **H₂O (`c`) and CO₂ (`co2`) are prognostic**, both as mass fractions. The rest is a fixed
 well-mixed background entering `R_mix`, `cp_mix` and the opacity.
@@ -811,6 +812,57 @@ stays near its starting state, which does not make it a correct climate; RK4 sti
 changes (register row HAD-RK-BASE); rain is at `P_max_flux` everywhere, so the printed 259.2 mm/d is the cap, not a rainfall;
 RK4's water and heat terms are still scaled inconsistently (HAD-S-RATES); the water drift against frozen weights is -2.64 %,
 nearly all in the first 20 iterations (it 20 -> 200: -2.635 -> -2.639 % in P2, -2.64 -> -2.78 % in P0), cause not known.
+
+## The cold start: `t_skin` 221.08 K, `c_h2o_dry_top` 1.3e-5, `ATM_TRAP_BORDER` default 1 (2026-11-30)
+
+**This changes the default start: every number in this file from before it belongs to the old start** (`<t_skin>262.91`,
+`<c_h2o_dry_top>0.000759` in the config with `ATM_TRAP_BORDER=0` restore it). 262.91 K was the skin fixed point without item 67's 1/2; the model
+relaxes to 221.08 K, the water did not follow. Byte check (python/border_2026-11-30, 2 it, 4 threads, every writer at 2):
+old values in the config + `ATM_TRAP_BORDER=0` against `9227f00` 16 / 16; both tags left out (compiled defaults) against the
+new values 16 / 16; `ATM_WATER_PROBE=1` 16 / 16; control, `ATM_TRAP_BORDER=0` with the new values 3 / 16. Runs N (1.5e-5, no
+border) and O below are python/coldstart_2026-11-30, N2 (the new defaults) python/border_2026-11-30. `make test` passes (the cold-trap checks were rewritten).
+
+**Cause of the excess water below ~265 K** (python/drytop_2026-11-30, 2 x 2, 20 it, 24 threads, both rate fixes on,
+`ATM_SFC_COUPLE=1`): the warm START, not the floor. At 18 km, equator, it 20: 37.7x saturation with the warm start, with or
+without the floor; with the cold start the printed q is 0.0000 (4 decimals). At 14.6 km 2.9 -> 1.1 (cold start, floor of
+no effect). Not removed in the warm case because SaturationAdjustment gets RK4's saved state (255.3 K) and not
+`densities()`' 221.3 K (register row HAD-RK-BASE). This repairs the start only.
+
+**Water lost per SaturationAdjustment call** (`ATM_SATADJ_DIAG=1`, mm of global-mean column water, of ~1440; O = old start,
+N = new start, 20 it, 24 threads; the values at it 20):
+
+| | fade (c, cloud, ice x alpha) | cold_delete (cloud, ice below `t_00`) | phase_split (makes water) | net |
+|---|---|---|---|---|
+| O | -0.166 | 0 | +0.061 | -0.105 |
+| N | -0.515 | -0.115 | +0.0004 | -0.630 |
+
+RK4 undoes these in the loop: the post-RK4 drift goes -2.5432 -> -2.5438 % from it 10 to 20 in N, where five calls of
+0.044 % would be 0.22 %. They must be fixed BEFORE HAD-RK-BASE, or they become real. The set-up call's net loss (O -0.050, N -0.315 mm)
+is before the drift reference and not in the drift.
+
+N2 is like N (fade -0.514, cold_delete -0.121, net -0.635 mm) and its printed equator column at levels 8-25 equals N's.
+
+**`ATM_TRAP_BORDER`** (default 1, `=0` restores; `densities(true)`, set-up only; the user's point): `q_sat` at the pressure where
+the adiabat reaches `t_skin`, per column, goes into the running minimum of `q_sat`, so it limits the water above; from the first
+model level at `t_skin` the limit was 1-43 % too high and jumped with the level number. Offline values: 1.81e-5 kg/kg at the
+equator (0.752 bar) to 1.31e-5 at the pole (1.036 bar).
+**BUT THE SET-UP FADE THEN REMOVES ~95 % OF IT:** `clampAndFade` multiplies c by alpha = 0.047 at 221.08 K, so the
+written starting H2O at level 20 (21.9 km, k = 87) is 9.4e-7 at the equator (border on; off 1.06e-6) and 6.4e-7 at the pole:
+0.052 and 0.049 of the border values. The top now starts ~20x too dry for its own cold trap, where the old start was far too
+wet. The drop at 18 km in the cold-start runs is therefore part condensation, part this deletion. Fix the fade first.
+
+**The ~2.5 % drift: 90 % of it is `waterVapourEvaporation()` at set-up, MEASURED** with `ATM_WATER_PROBE=1` (print-only, default 0:
+the water budget before and after that routine, at set-up and in the loop; run N2). Drift against frozen weights: 0.0000 %
+before, **-2.2894 % after**; post-RK4 -2.543 % at it 10 and 20. It cuts c to saturation at levels 1-3 (`n_spread` = 3,
+`std::min(..., q_s_i)`), with no counterpart; levels 1-3 each change by about -9.4e-5 kg/kg of the global mean, level 0 gains.
+The reference is taken just before. In the loop the same routine adds +0.059 % per call, which RK4 drops. The remaining
+0.25 % by it 10 is not attributed.
+
+**Why levels 1-3 are above saturation there (calculated, NOT tested):** the set-up sweep is moist from the ground (level 1
+355.36 K = 358.15 - 5.705 K/km x 490 m, as in the rate probe's call 1). `densities()` is called again after the moist block
+and is DRY in the first layer (353.08 K = 10.349 K/km), so the air is 2.3 K colder at level 1 and already holds too much
+water. The likely switch: `damp_wiggles(c)` includes the ground row, c(0) = (3 c0 + c1) / 4 = 0.988 of saturation, just under
+the 0.99 the moist branch needs. The printed columns stay dry in the first layer through it 200. Register row PERID-FIRST-LAYER.
 
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 

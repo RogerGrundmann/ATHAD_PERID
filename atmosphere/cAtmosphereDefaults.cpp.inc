@@ -27,7 +27,7 @@ void cAtmosphereModel::SetDefaultConfig() {
   t_surf_equator = 358.15;
   t_surf_pole = 348.15;
   cosmo_lapse_fraction = 1.0;
-  t_skin = 262.91;
+  t_skin = 221.08;
   t_skin_relax = 0.25;
   r_air = 16.49;
   r_0_water = 997.0;
@@ -115,7 +115,7 @@ void cAtmosphereModel::SetDefaultConfig() {
   t_000 = 253.15;
   s_0 = 274515.75;
   c_0 = 0.0212;
-  c_h2o_dry_top = 0.000759;
+  c_h2o_dry_top = 1.3e-05;
   co2_0 = 0.831;
   co2_scale = 1.0;
   c_ocean = 70;

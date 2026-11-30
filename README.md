@@ -148,9 +148,10 @@ guard refused to run. By mass the background is N₂ 0.768, SO₂ 0.117, CO 0.05
 CH₄ 0.029, H₂ 0.004, so **Σf_i·κ_i = 6.39e-04 — 639× the lumped `kappa_bg`**, carried mostly by
 NH₃ and SO₂. That is item 60's per-species split earning its keep on a third composition.
 
-**The cold-trap floor is derived from this column**: `c_h2o_dry_top` = 4.06e-04, the `q_sat`
-minimum at level 24 (14.59 km, 254.0 K, 1.233 bar) where the profile goes isothermal. The
-inherited ATHAD_COND value was 0.00452 — **11.1× wetter than this column can hold**, which is
+**The cold-trap floor is derived from this column**: `c_h2o_dry_top` = 1.3e-05 since 2026-11-30,
+just below `q_sat` where the driest column (the pole, 1.036 bar) reaches `t_skin` = 221.08 K;
+it was 7.59e-04, for a 262.91 K start. The
+inherited ATHAD_COND value was 0.00452 — **far wetter than this column can hold**, which is
 that fork's own "cold trap is eight times too wet" defect arriving here by inheritance.
 
 **`albedo_surface` = 0.06** is a water value and correct for an ocean surface — but do not carry

@@ -1291,7 +1291,12 @@ void cAtmosphereModel::RunTimeSlice(int Ma){
     ThermoAtm(*this).densities();
     ThermoAtm(*this).forces();
     ThermoAtm(*this).standAtm_DewPoint_HumidRel();                      // International Standard Atmosphere temperature profile, dew point temperature, relative humidity profile
+    // ATM_WATER_PROBE=1 (default 0, print-only): the total-water budget on both sides of waterVapourEvaporation(), here at
+    // set-up (the reference above is taken before it) and in the time loop at the diagnostic stride.
+    static const bool water_probe = [](){ const char* e = getenv("ATM_WATER_PROBE"); return e && atoi(e) != 0; }();
+    if(water_probe) ThermoAtm(*this).waterBudget(true, "set-up, before waterVapourEvaporation");
     ThermoAtm(*this).waterVapourEvaporation();                          // correction of surface water vapour by evaporation
+    if(water_probe) ThermoAtm(*this).waterBudget(true, "set-up, after waterVapourEvaporation");
     ThermoAtm(*this).latentSensibleHeat();                              // latent and sensible heat
     ThermoAtm(*this).vegetationLand();                                  // vegetation on land
 
@@ -2297,7 +2302,11 @@ cout << endl << endl << endl << "      AGCM: run_3D_loop atm ...................
             TraceGas::mark(*this, 2);                                   // ATM_TRACE_BUDGET: (conv. adjustment +) densities
             ThermoAtm(*this).forces();
             ThermoAtm(*this).standAtm_DewPoint_HumidRel();              // International Standard Atmosphere temperature profile, dew point temperature, relative humidity profile
+            static const bool water_probe = [](){ const char* e = getenv("ATM_WATER_PROBE"); return e && atoi(e) != 0; }();
+            const bool water_print = water_probe && iter_n % diagnosticStride() == 0;
+            if(water_print) ThermoAtm(*this).waterBudget(true, "loop, before waterVapourEvaporation");
             ThermoAtm(*this).waterVapourEvaporation();                  // correction of surface water vapour by evaporation
+            if(water_print) ThermoAtm(*this).waterBudget(true, "loop, after waterVapourEvaporation");
             ThermoAtm(*this).latentSensibleHeat();                      // latent and sensible heat
             ThermoAtm(*this).vegetationLand();                          // vegetation on land
             groundProbe(*this, "forces .. vegetationLand", iter_n, nm);
