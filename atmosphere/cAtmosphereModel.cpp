@@ -470,6 +470,66 @@ static void iceCensusFn(cAtmosphereModel& m, const char* where)
 // before quoting a number.
 //
 // Default ON, matching ATHAD. ATM_SKIN_GREY=0 restores the old behaviour for A/B.
+// ATM_CLOUD_PROBE=1 (print-only, default 0) -- WHAT TURNS VAPOUR INTO CLOUD AT 1-4 km (register row PERID-SUBSAT-CLOUD).
+// The lower levels fall below saturation while holding cloud that should evaporate. At every stage of groundProbe() (plus
+// two of its own) this takes the mean round the equator (j = (jm-1)/2, k = 1..km-2, off the k = 0 seam) of T, vapour,
+// cloud water and ice at levels 1-8, and sums per stage the change since the previous stage. The chain is continuous, so
+// the stage sums add up to each level's total change since the first call. Also kept: the state AFTER each stage in the
+// printing iteration, with the mean of c / q_sat(T, p) there, i.e. the saturation THAT stage leaves behind. Printed at
+// iterations 1-3, at the diagnostic stride and at the last iteration. Reads only.
+static void cloudProbe(cAtmosphereModel& m, const char* stage, int iter_n, int nm)
+{
+    static const bool on = [](){ const char* e = getenv("ATM_CLOUD_PROBE"); return e && atoi(e) != 0; }();
+    if (!on) return;
+    const int L0 = 1, NL = 8, NF = 4;                                   // fields: T [K], c, cloud, ice [g/kg]
+    struct Acc { double d[8][4] = {}; double st[8][5] = {}; long calls = 0; };
+    static double prev[8][4];
+    static bool have_prev = false;
+    static std::vector<std::string> order;
+    static std::map<std::string, Acc> acc;
+    if (m.im < L0 + NL + 1) return;
+    const int j = (m.jm - 1) / 2;
+    double now[8][5] = {};
+    for (int l = 0; l < NL; l++) {
+        const int i = L0 + l; int n = 0;
+        for (int k = 1; k < m.km - 1; k++) {
+            const double T = m.t.x[i][j][k] * m.t_0, c = m.c.x[i][j][k];
+            const double qs = SaturationH2O::saturationMassFractionAt(T, m.p_stat.x[i][j][k],
+                                  AtmMixture::M_nonwater(c, m.co2.x[i][j][k], m.m_comp.M_bg));
+            now[l][0] += T;                     now[l][1] += 1e3 * c;
+            now[l][2] += 1e3 * m.cloud.x[i][j][k]; now[l][3] += 1e3 * m.ice.x[i][j][k];
+            now[l][4] += (qs > 0.0) ? c / qs : 0.0;
+            n++;
+        }
+        for (int f = 0; f < 5; f++) now[l][f] /= n;
+    }
+    const std::string key(stage);
+    if (!acc.count(key)) order.push_back(key);
+    Acc& a = acc[key];
+    for (int l = 0; l < NL; l++) {
+        for (int f = 0; f < NF; f++) { if (have_prev) a.d[l][f] += now[l][f] - prev[l][f]; prev[l][f] = now[l][f]; }
+        for (int f = 0; f < 5; f++) a.st[l][f] = now[l][f];
+    }
+    have_prev = true; a.calls++;
+    if (key == "end of iteration" && (iter_n <= 3 || iter_n % m.diagnosticStride() == 0 || iter_n == nm)) {
+        for (int l = 0; l < NL; l++) {
+            double tot[4] = {};
+            printf("      [cloud probe] iter %d level %d (%.0f m), equator mean: change per stage summed since the first call | state after the stage\n",
+                   iter_n, L0 + l, m.get_layer_height(L0 + l));
+            printf("      [cloud probe] %-42s %10s %10s %10s %10s | %8s %8s %8s %8s %7s %6s\n", "stage", "dT [K]", "dc [g/kg]",
+                   "dcloud", "dice", "T [K]", "c", "cloud", "ice", "c/qsat", "calls");
+            for (const std::string& kk : order) {
+                const Acc& b = acc[kk];
+                for (int f = 0; f < NF; f++) tot[f] += b.d[l][f];
+                printf("      [cloud probe] %-42s %10.4f %10.4f %10.4f %10.4f | %8.2f %8.4f %8.4f %8.4f %7.4f %6ld\n", kk.c_str(),
+                       b.d[l][0], b.d[l][1], b.d[l][2], b.d[l][3], b.st[l][0], b.st[l][1], b.st[l][2], b.st[l][3], b.st[l][4], b.calls);
+            }
+            printf("      [cloud probe] %-42s %10.4f %10.4f %10.4f %10.4f |\n", "TOTAL", tot[0], tot[1], tot[2], tot[3]);
+        }
+        fflush(stdout);
+    }
+}
+
 // ATM_GROUND_PROBE=1 (print-only, default 0) -- WHAT WRITES THE GROUND ROW (register row HAD-SURF-BC).
 // The coupled ground (ATM_SFC_COUPLE=1, ACCEL 1) can move ~1e-8 K per iteration by its own balance, yet it fell
 // ~2 K over 200 iterations, so something else writes t at i = 0. This snapshots t.x[0][j][k] at named stages of
@@ -479,6 +539,7 @@ static void iceCensusFn(cAtmosphereModel& m, const char* where)
 // the row's total change. Printed at the diagnostic stride and at the last iteration. Reads only.
 static void groundProbe(cAtmosphereModel& m, const char* stage, int iter_n, int nm)
 {
+    cloudProbe(m, stage, iter_n, nm);                                   // ATM_CLOUD_PROBE: the same stages
     static const bool on = [](){ const char* e = getenv("ATM_GROUND_PROBE"); return e && atoi(e) != 0; }();
     if (!on) return;
     struct Acc { double mean = 0.0, eq = 0.0, np = 0.0, maxabs = 0.0; long calls = 0; };
@@ -1838,6 +1899,7 @@ cout << endl << endl << endl << "      AGCM: run_3D_loop atm ...................
                 ThermoAtm(*this).waterBudget(iter_n % diagnosticStride() == 0, "post-RK4");
 
                 iceCensusFn(*this, "A0 entering moist block, pre SaturationAdjustment");
+                cloudProbe(*this, "before SaturationAdjustment", iter_n, nm);
                 SaturationAdjustment(*this).run();                      // based on the initial distribution, recomputation of the cloud water and cloud ice formation in case of saturated water vapour detected
                 groundProbe(*this, "SaturationAdjustment", iter_n, nm);
 
@@ -1859,6 +1921,7 @@ cout << endl << endl << endl << "      AGCM: run_3D_loop atm ...................
                 AtomUtils::damp_wiggles(c,     &i_topography, true, true, true);
                 AtomUtils::damp_wiggles(cloud, &i_topography, true, true, true);
 
+                cloudProbe(*this, "damp_wiggles c, cloud, ice", iter_n, nm);
                 iceCensusFn(*this, "A1 post damp_wiggles, pre ice scheme");
                 switch(CategoryIceScheme){                              // rain, snow graupel and precipitation production and reduction
                     case -1: cout << endl << endl << endl               // no CategoryIceScheme used
