@@ -62,7 +62,8 @@ static void damp_wiggles_t(Array& t, const std::vector<std::vector<int>>& i_topo
     AtomUtils::damp_wiggles(t, &i_air, true, false, false);
 }
 
-// ATM_C_DAMP_GROUND (default 0 = the old single call; 1 = the ground row keeps its water; register row PERID-FIRST-LAYER).
+// ATM_C_DAMP_GROUND (DEFAULT 1 since 2026-11-30: the ground row keeps its water; =0 restores the old single call; use it only
+// together with ATM_MOIST_CLOUDY and ATM_SAT_KEEP_GROUND: alone it is worse than off; register row PERID-FIRST-LAYER).
 // The same smoothing of c (set-up and moist block) pulls the ground row a quarter of the way to level 1:
 // c(0) = (3 c0 + c1) / 4 = 0.988 of saturation over the 85 C sea (calculated), just under the 0.99 that densities() needs
 // for its moist branch, so the first layer turns dry. With 1 the call is made as before and the ground row is put back
@@ -70,7 +71,7 @@ static void damp_wiggles_t(Array& t, const std::vector<std::vector<int>>& i_topo
 // ATM_T_DAMP_GROUND does, would only move the problem to level 1 (0.986 of saturation there).
 static void damp_wiggles_c(Array& c, const std::vector<std::vector<int>>& i_topography)
 {
-    static const bool keep = [](){ const char* e = getenv("ATM_C_DAMP_GROUND"); return e && atoi(e) != 0; }();
+    static const bool keep = [](){ const char* e = getenv("ATM_C_DAMP_GROUND"); return !e || atoi(e) != 0; }();
     if (!keep) { AtomUtils::damp_wiggles(c, &i_topography, true, true, true); return; }
     std::vector<double> ground((size_t)c.jm * c.km);
     for (int j = 0; j < c.jm; j++)

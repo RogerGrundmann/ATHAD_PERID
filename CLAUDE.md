@@ -869,7 +869,14 @@ and is DRY in the first layer (353.08 K = 10.349 K/km), so the air is 2.3 K cold
 water. The likely switch: `damp_wiggles(c)` includes the ground row, c(0) = (3 c0 + c1) / 4 = 0.988 of saturation, just under
 the 0.99 the moist branch needs. The printed columns stay dry in the first layer through it 200. Register row PERID-FIRST-LAYER.
 
-## `ATM_MOIST_CLOUDY` and `ATM_C_DAMP_GROUND` (2026-11-30), both default 0: the moist adiabat needs BOTH
+## `ATM_MOIST_CLOUDY`, `ATM_C_DAMP_GROUND`, `ATM_SAT_KEEP_GROUND` (2026-11-30), ALL THREE DEFAULT 1, =0 restores: use them only together
+
+**This changes the defaults: every number in this file from before it belongs to the old branch** (all three `=0`). This tree
+only. `ATM_C_DAMP_GROUND` alone is worse than off; the first two without `ATM_SAT_KEEP_GROUND` warm the ground. Byte check of the
+flip (python/defaults3_2026-11-30, 2 it, 4 threads, every writer at 2): all three `=0` against `01e5950` 16 / 16; unset against
+all three `=1` on X3's program 16 / 16; control (unset against `01e5950`) 1 / 16. `make test` passes.
+The measurements below were made while they were default 0.
+
 
 - **`ATM_MOIST_CLOUDY=1`** (`ThermoAtm.h`, `densities()`): vapour + cloud + ice >= q_sat also counts as saturated; the 0.99
   vapour test stays.
@@ -892,6 +899,40 @@ X0 starts moist everywhere, but at it 20 61 latitudes, the equator included, are
 0.0000 there, so the cloudy test has nothing to count (the ground row's smoothing is still on). In X1 the vapour after
 `densities()` is 0.4-2 % below saturation at levels 1-8 (cloud present; 20 it: level 8 0.983 -> 0.980, T +0.07 K), a slow change
 that 20 iterations cannot judge. The cold top is NOT fixed (the fade).
+
+**200 it with the first two on (python/moist200_2026-11-30/X2, 24 threads, 1282 s): no dry layer, but NOT steady.** No
+latitude of the slice is dry at it 0 / 50 / 100 / 150 / 200 and RK4's saved state holds (T within 0.03 K over it 20-200),
+but the ground warms linearly, 358.15 -> 358.80 K at the equator, and `densities()` hangs the column from it: level 8 327.85 ->
+328.61 K and c/q_sat 0.980 -> 0.947 (it 20 -> 200; cloud unchanged), e/p_sat at 11.7 km 1.02 -> 0.90 (it 0 -> 200). Drift after
+RK4 -0.016 -> +0.225 % (cause not found), OLR 137.3 -> 138.0 W/m2. No part of this had levelled off.
+**The ground is warmed by `SaturationAdjustment`** (`ATM_GROUND_PROBE=1`, python/groundwarm_2026-11-30, 20 it): with both
+settings on it adds +0.068 K at the equator (+0.049 K cos-lat mean, +0.030 K at 90N) and every other stage 0; with both off
+every stage, this one included, is 0. Its Newton loop starts at i = 1, but `clampAndFade()`'s supersaturation removal runs
+from i = 0 and gives its latent heat to the ground row, which nothing resets. Likely source (not tested): the sea step
+brings c(0) back toward saturation, and the smoothing that used to lower it is off there.
+
+**`ATM_SAT_KEEP_GROUND=1`** (`SaturationAdjustment.h`): the ground row's temperature is saved before `clampAndFade()`
+and put back after it; its water is condensed as before, the air rows do not change within the call. NOT COUNTED: that latent heat
+(~3e-6 kg/kg per call) belongs in the sea's own balance. Byte check (python/keepground_2026-11-30, 2 it, 4 threads, every writer
+at 2): all three off against `01e5950` 16 / 16; the two moist settings on, this one unset, against `792e490` 16 / 16; control,
+all three on against the two, 1 / 16. Ground probe, 20 it, all three on: every stage 0.
+
+**200 it with ALL THREE on (X3, same folder, 24 threads, 1295 s, no NaN) is steady up to ~12 km** (X2 = the two moist settings only):
+
+| | X2, it 20 -> 200 | X3, it 20 -> 200 |
+|---|---|---|
+| ground, equator (it 0 -> 200) | 358.15 -> 358.80 K | 358.1500 -> 358.1500 K (all latitudes within 1e-5 K) |
+| level 8: T after `densities()` / c / q_sat | 327.85 -> 328.61 K / 0.980 -> 0.947 | 327.76 -> 327.76 K / 0.984 -> 0.985 |
+| drift after RK4 | -0.016 -> +0.225 % | -0.1620 -> -0.1664 % |
+| OLR | 137.33 -> 138.00 W/m2 | 137.17 -> 137.16 W/m2 |
+| dry latitudes of the slice, it 0 / 50 / 100 / 150 / 200 | 0 in all | 0 in all |
+
+Cloud at levels 1-8 stays within 0.3 %. e/p_sat over all latitudes at levels 1-14 (0.5-11.7 km) is 0.973-1.105 at it 200.
+NOT steady higher up: at the equator e/p_sat still rises slowly between it 50 and 200, 1.009 -> 1.013 at 13.1 km, 1.075 -> 1.080
+at 14.6, 1.122 -> 1.128 at 16.2, 0.928 -> 0.936 at 18.0 km; cause not found (the cold fade acts there).
+What it does not show: 200 it are ~6 s of model time (0.0314 s each) on a prescribed profile close to its start, so this is
+not a converged climate; c stays 0.3-1.5 % below saturation at levels 1-8 with cloud present (HAD-RK-BASE); the fade still
+dries the top (2e-8 kg/kg at 21.9 km); rain was not looked at here; what remains of the -0.16 % drift (there by it 20) is mostly in level 0.
 
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 

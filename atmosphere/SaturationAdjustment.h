@@ -37,7 +37,24 @@ public:
         reportGuard("post adjustSat");
         applyTopography();
         reportGuard("post applyTopo");
+        // ATM_SAT_KEEP_GROUND (DEFAULT 1 since 2026-11-30, =0 restores; register row PERID-FIRST-LAYER): clampAndFade() leaves the ground row's TEMPERATURE
+        // alone. Its loop starts at i = 0 (adjustSaturation's at i = 1), so its supersaturation removal condenses in the
+        // ground row and gives the latent heat to the ground, which nothing resets: with it off and
+        // ATM_MOIST_CLOUDY=1 ATM_C_DAMP_GROUND=1 the ground warmed +0.0034 K per iteration (equator, ATM_GROUND_PROBE). The ground row is not an air cell
+        // (ATM_T_DAMP_GROUND, ATM_CONV_ADJ_GROUND: the same rule). The row is saved before and put back after the whole
+        // routine; its water is condensed as before, and nothing in the air rows changes within the call. NOT COUNTED: that
+        // latent heat (~3e-6 kg/kg per call there) goes nowhere; it belongs in the sea's own energy balance.
+        static const bool keep_ground = [](){ const char* e = getenv("ATM_SAT_KEEP_GROUND"); return !e || atoi(e) != 0; }();
+        std::vector<double> t_ground;
+        if (keep_ground) {
+            t_ground.resize((size_t)m.jm * m.km);
+            for (int j = 0; j < m.jm; j++)
+                for (int k = 0; k < m.km; k++) t_ground[(size_t)j * m.km + k] = m.t.x[m.i_topography[j][k]][j][k];
+        }
         clampAndFade();
+        if (keep_ground)
+            for (int j = 0; j < m.jm; j++)
+                for (int k = 0; k < m.km; k++) m.t.x[m.i_topography[j][k]][j][k] = t_ground[(size_t)j * m.km + k];
         reportGuard("post clampAndFade");
         reportBudget();
         printReport();

@@ -1614,14 +1614,15 @@ public:
                         // place, so exact equality is a rounding coin-flip and the lapse rate
                         // would flicker between the two branches from level to level.
                         //
-                        // ATM_MOIST_CLOUDY=1 (default 0; register row PERID-FIRST-LAYER): a cell whose vapour + cloud + ice reach
+                        // ATM_MOIST_CLOUDY (DEFAULT 1 since 2026-11-30, =0 restores; use it only together with ATM_C_DAMP_GROUND
+                        // and ATM_SAT_KEEP_GROUND; register row PERID-FIRST-LAYER): a cell whose vapour + cloud + ice reach
                         // q_s is saturated too. Cloud in air below saturation evaporates until the air is saturated, so such
                         // a parcel follows the moist adiabat. The vapour-only test turns a cloudy cell dry when its vapour is
                         // a little below 0.99 q_s, e.g. after the smoothing of c at the ground (0.988), or when this routine
                         // puts back a warmer T than the one SaturationAdjustment worked at; all the air above is then ~2-3 K
                         // colder. 0 = the vapour-only test.
                         static const bool moist_cloudy = [](){
-                            const char* e = getenv("ATM_MOIST_CLOUDY"); return e && atoi(e) != 0; }();
+                            const char* e = getenv("ATM_MOIST_CLOUDY"); return !e || atoi(e) != 0; }();
                         const bool saturated = q_v_p >= 0.99 * q_s
                             || (moist_cloudy && q_v_p + m.cloud.x[i-1][j][k] + m.ice.x[i-1][j][k] >= q_s);
                         const double gamma = saturated
