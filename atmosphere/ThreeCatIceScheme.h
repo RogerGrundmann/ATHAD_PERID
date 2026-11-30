@@ -240,6 +240,20 @@ private:
         // Precompute E_sat at t_0 (constant, used in every cell)
         const double E_sat_t_0_Pa = 1e2 * SaturationH2O::saturationPressure(m.t_0);
 
+        // ATM_RATE_PROBE=1 (print-only, default 0) -- WHICH ICE-SCHEME TERMS REACH S_max, AND WHY (register row
+        // HAD-S-RATES). Every process rate as this scheme computes it, BEFORE the per-field S_max cap in run_3D_loop,
+        // with the inputs it was built from, on the equator row (j = (jm-1)/2) at levels 1-8, mean over k = 1..km-2.
+        // Each (level, k) is written by the one thread that owns the column and holds its LAST iter_prec pass, i.e. the
+        // rates left in S_*. "P_* used" is the flux the rates were built from, read before this pass rewrites it.
+        // Printed at calls 1-3 (1 = the set-up call) and every 5th call. Reads only.
+        static const bool rate_probe = [](){ const char* e = getenv("ATM_RATE_PROBE"); return e && atoi(e) != 0; }();
+        static int rate_calls = 0;
+        constexpr int RP_N = 48, RP_L = 8;
+        const int rp_j = (m.jm - 1) / 2;
+        const bool rp_on = rate_probe && m.im > RP_L + 2;
+        std::vector<double> rp_buf(rp_on ? (size_t)RP_N * RP_L * m.km : 0, 0.0);
+        std::vector<char>   rp_set(rp_on ? (size_t)RP_L * m.km : 0, 0);
+
         // Thread-local accumulators for the OMP reduction
         double local_max_rain = 0.0, local_max_snow = 0.0, local_max_graupel = 0.0;
 
@@ -589,6 +603,21 @@ private:
                         m.S_g.x[i][j][k] =  S_g_agg + S_g_rim + S_g_dep + S_i_cri + S_r_cri
                                            + S_r_frz - S_g_melt + S_csg;
 
+                        if (rp_on && j == rp_j && i >= 1 && i <= RP_L) {        // ATM_RATE_PROBE
+                            const double v[RP_N] = {
+                                t_u, r_h_i, 1e3*c_ijk, 1e3*q_sat, 1e3*cl_i, 1e3*ice_i, Rain*P_rain_0*86400.0,
+                                Snow*P_snow_0*86400.0, Graupel*P_graupel_0*86400.0, P_rain_0*86400.0, P_snow_0*86400.0,
+                                P_graupel_0*86400.0, Rain, Snow, Graupel, r_q_r, r_q_s, r_q_g, 1e3*S_c_c_ijk, 1e3*S_ev,
+                                1e3*S_i_dep, 1e3*S_s_dep, 1e3*S_g_dep, 1e3*S_nuc, 1e3*S_c_au, 1e3*S_ac, 1e3*S_c_frz,
+                                1e3*S_i_melt, 1e3*S_s_rim, 1e3*S_g_rim, 1e3*S_s_shed, 1e3*S_g_shed, 1e3*S_i_au, 1e3*S_d_au,
+                                1e3*S_s_agg, 1e3*S_g_agg, 1e3*S_i_cri, 1e3*S_r_cri, 1e3*S_r_frz, 1e3*S_s_melt, 1e3*S_g_melt,
+                                1e3*S_csg, 1e3*m.S_v.x[i][j][k], 1e3*m.S_c.x[i][j][k], 1e3*m.S_i.x[i][j][k],
+                                1e3*m.S_r.x[i][j][k], 1e3*m.S_s.x[i][j][k], 1e3*m.S_g.x[i][j][k] };
+                            const size_t o = (size_t)((i - 1) * m.km + k);
+                            for (int n = 0; n < RP_N; n++) rp_buf[o * RP_N + n] = v[n];
+                            rp_set[o] = 1;
+                        }
+
                         // --- Column integration (top-down) ---
                         // Each flux is clamped to [0, P_max_flux]. The upper cap is a hard backstop
                         // against the P_snow riming runaway (see the floored normalization above):
@@ -686,6 +715,44 @@ private:
                 } // end iter_prec
             } // end k
         } // end j
+
+        if (rp_on) {                                                        // ATM_RATE_PROBE
+            rate_calls++;
+            if (rate_calls <= 3 || rate_calls % 5 == 0) {
+                static const char* const nm[RP_N] = {
+                    "T [K]", "rho [kg/m3]", "c [g/kg]", "q_sat [g/kg]", "cloud [g/kg]", "ice [g/kg]", "P_rain used [mm/d]",
+                    "P_snow used [mm/d]", "P_graupel used [mm/d]", "P_rain_0 [mm/d]", "P_snow_0 [mm/d]",
+                    "P_graupel_0 [mm/d]", "Rain = P/P_0", "Snow = P/P_0", "Graupel = P/P_0", "r_q_r", "r_q_s", "r_q_g",
+                    "S_c_c", "S_ev", "S_i_dep", "S_s_dep", "S_g_dep", "S_nuc", "S_c_au", "S_ac", "S_c_frz", "S_i_melt",
+                    "S_s_rim", "S_g_rim", "S_s_shed", "S_g_shed", "S_i_au", "S_d_au", "S_s_agg", "S_g_agg", "S_i_cri",
+                    "S_r_cri", "S_r_frz", "S_s_melt", "S_g_melt", "S_csg", "SUM S_v", "SUM S_c", "SUM S_i", "SUM S_r",
+                    "SUM S_s", "SUM S_g" };
+                int cnt[RP_L];
+                for (int l = 0; l < RP_L; l++) {
+                    cnt[l] = 0;
+                    for (int k = 1; k < m.km - 1; k++) cnt[l] += rp_set[(size_t)(l * m.km + k)];
+                }
+                printf("      [rate probe] ice-scheme call %d, equator mean over k, levels 1-%d; S_* in g/(kg s), BEFORE the S_max cap (1 g/(kg s))\n", rate_calls, RP_L);
+                printf("      [rate probe] %-24s", "height [m]");
+                for (int l = 0; l < RP_L; l++) printf(" %11.0f", m.get_layer_height(l + 1));
+                printf("\n      [rate probe] %-24s", "columns counted");
+                for (int l = 0; l < RP_L; l++) printf(" %11d", cnt[l]);
+                printf("\n");
+                for (int n = 0; n < RP_N; n++) {
+                    printf("      [rate probe] %-24s", nm[n]);
+                    for (int l = 0; l < RP_L; l++) {
+                        double a = 0.0;
+                        for (int k = 1; k < m.km - 1; k++) {
+                            const size_t o = (size_t)(l * m.km + k);
+                            if (rp_set[o]) a += rp_buf[o * RP_N + n];
+                        }
+                        printf(" %11.4e", cnt[l] ? a / cnt[l] : 0.0);
+                    }
+                    printf("\n");
+                }
+                fflush(stdout);
+            }
+        }
 
         global_max_rain    = local_max_rain;
         global_max_snow    = local_max_snow;
