@@ -248,11 +248,24 @@ private:
         // Printed at calls 1-3 (1 = the set-up call) and every 5th call. Reads only.
         static const bool rate_probe = [](){ const char* e = getenv("ATM_RATE_PROBE"); return e && atoi(e) != 0; }();
         static int rate_calls = 0;
-        constexpr int RP_N = 48, RP_L = 8;
+        constexpr int RP_PRE = 48, RP_N = 59, RP_L = 8;             // rows 48+ are filled after the flux update
         const int rp_j = (m.jm - 1) / 2;
         const bool rp_on = rate_probe && m.im > RP_L + 2;
         std::vector<double> rp_buf(rp_on ? (size_t)RP_N * RP_L * m.km : 0, 0.0);
         std::vector<char>   rp_set(rp_on ? (size_t)RP_L * m.km : 0, 0);
+
+        // ATM_MELT_LIMIT=1 (default 0) -- MELTING IS LIMITED BY SUPPLY AND TAKEN OUT OF THE FLUX (register row HAD-S-RATES).
+        // Shipped, S_s_melt / S_g_melt have no supply limit, and above 0 C the snow and graupel fluxes pass down unchanged
+        // (prod_s / prod_g are gated on t_u < t_0), so the same snow melts again at every level: in ATHAD_PERID 259.2 mm/d
+        // of each falls through air at 52-79 C. With 1, in cells at or above t_0:
+        //   - melt = min(max(0, melt), P_in / (rho h)), P_in = the flux that enters the cell in THIS pass, h = the length the
+        //     flux loop multiplies this level's rates by (step_table[i-1], the step of the level BELOW: kept as it is, so
+        //     that the melt and the flux it is taken from use one length);
+        //   - the part that cannot melt goes back to S_s / S_g and out of S_r, so the RK4 pair (and -L_fusion) stays exact;
+        //   - the melted flux rho h melt is taken out of the snow / graupel flux passed to the level below; the rain gets it
+        //     through S_r as before. P_max_flux still caps the rain flux and can discard part of it (counted below).
+        // Only with ATM_PRECIP_BANDS on (default). Sublimation (S_s_dep, S_g_dep) is NOT limited here. 0 = unchanged.
+        static const bool melt_limit = [](){ const char* e = getenv("ATM_MELT_LIMIT"); return e && atoi(e) != 0; }();
 
         // Thread-local accumulators for the OMP reduction
         double local_max_rain = 0.0, local_max_snow = 0.0, local_max_graupel = 0.0;
@@ -272,7 +285,11 @@ private:
                     m.P_snow.x[m.im-1][j][k] = 0.0;
                     m.P_graupel.x[m.im-1][j][k] = 0.0;
 
+                    double melt_below_s = 0.0, melt_below_g = 0.0;      // ATM_MELT_LIMIT: flux melted in the cell above
+
                     for(int i = m.im - 2; i >= 0; i--){
+                        const double melt_out_s = melt_below_s, melt_out_g = melt_below_g;
+                        melt_below_s = melt_below_g = 0.0;
 
 
                         // ATHAD: no condensed phase can exist here — see
@@ -604,7 +621,7 @@ private:
                                            + S_r_frz - S_g_melt + S_csg;
 
                         if (rp_on && j == rp_j && i >= 1 && i <= RP_L) {        // ATM_RATE_PROBE
-                            const double v[RP_N] = {
+                            const double v[RP_PRE] = {
                                 t_u, r_h_i, 1e3*c_ijk, 1e3*q_sat, 1e3*cl_i, 1e3*ice_i, Rain*P_rain_0*86400.0,
                                 Snow*P_snow_0*86400.0, Graupel*P_graupel_0*86400.0, P_rain_0*86400.0, P_snow_0*86400.0,
                                 P_graupel_0*86400.0, Rain, Snow, Graupel, r_q_r, r_q_s, r_q_g, 1e3*S_c_c_ijk, 1e3*S_ev,
@@ -614,7 +631,7 @@ private:
                                 1e3*S_csg, 1e3*m.S_v.x[i][j][k], 1e3*m.S_c.x[i][j][k], 1e3*m.S_i.x[i][j][k],
                                 1e3*m.S_r.x[i][j][k], 1e3*m.S_s.x[i][j][k], 1e3*m.S_g.x[i][j][k] };
                             const size_t o = (size_t)((i - 1) * m.km + k);
-                            for (int n = 0; n < RP_N; n++) rp_buf[o * RP_N + n] = v[n];
+                            for (int n = 0; n < RP_PRE; n++) rp_buf[o * RP_N + n] = v[n];
                             rp_set[o] = 1;
                         }
 
@@ -679,9 +696,28 @@ private:
                             }
                             m.P_rain.x[i][j][k]    = std::min(P_max_flux, want_r);
                             m.P_snow.x[i][j][k]    = std::min(P_max_flux, std::max(0.0,
-                                m.P_snow.x[i+1][j][k]    + prod_s));
+                                m.P_snow.x[i+1][j][k]    + prod_s - melt_out_s));
                             m.P_graupel.x[i][j][k] = std::min(P_max_flux, std::max(0.0,
-                                m.P_graupel.x[i+1][j][k] + prod_g));
+                                m.P_graupel.x[i+1][j][k] + prod_g - melt_out_g));
+                            double ms = S_s_melt, mg = S_g_melt;
+                            if (melt_limit && t_u >= m.t_0) {                // ATM_MELT_LIMIT
+                                const double rho_h = r_h_i * step_table[std::max(i - 1, 0)];
+                                ms = std::min(std::max(0.0, S_s_melt), (rho_h > 0.0) ? m.P_snow.x[i][j][k]    / rho_h : 0.0);
+                                mg = std::min(std::max(0.0, S_g_melt), (rho_h > 0.0) ? m.P_graupel.x[i][j][k] / rho_h : 0.0);
+                                m.S_s.x[i][j][k] += S_s_melt - ms;
+                                m.S_g.x[i][j][k] += S_g_melt - mg;
+                                m.S_r.x[i][j][k] -= (S_s_melt - ms) + (S_g_melt - mg);
+                                melt_below_s = rho_h * ms;
+                                melt_below_g = rho_h * mg;
+                            }
+                            if (rp_on && j == rp_j && i >= 1 && i <= RP_L) { // ATM_RATE_PROBE: the state after this pass
+                                const double w[RP_N - RP_PRE] = { 1e3 * ms, 1e3 * mg, 86400.0 * m.P_rain.x[i][j][k],
+                                    86400.0 * m.P_snow.x[i][j][k], 86400.0 * m.P_graupel.x[i][j][k],
+                                    86400.0 * melt_below_s, 86400.0 * melt_below_g, 86400.0 * std::max(0.0, want_r - P_max_flux),
+                                    1e3 * m.S_r.x[i][j][k], 1e3 * m.S_s.x[i][j][k], 1e3 * m.S_g.x[i][j][k] };
+                                const size_t o = (size_t)((i - 1) * m.km + k);
+                                for (int n = RP_PRE; n < RP_N; n++) rp_buf[o * RP_N + n] = w[n - RP_PRE];
+                            }
                         } else {
                         m.P_rain.x[i][j][k] = (t_u >= m.t_0)
                             ? std::min(P_max_flux, std::max(0.0, m.P_rain.x[i+1][j][k]
@@ -726,7 +762,10 @@ private:
                     "S_c_c", "S_ev", "S_i_dep", "S_s_dep", "S_g_dep", "S_nuc", "S_c_au", "S_ac", "S_c_frz", "S_i_melt",
                     "S_s_rim", "S_g_rim", "S_s_shed", "S_g_shed", "S_i_au", "S_d_au", "S_s_agg", "S_g_agg", "S_i_cri",
                     "S_r_cri", "S_r_frz", "S_s_melt", "S_g_melt", "S_csg", "SUM S_v", "SUM S_c", "SUM S_i", "SUM S_r",
-                    "SUM S_s", "SUM S_g" };
+                    "SUM S_s", "SUM S_g",
+                    "melt snow (applied)", "melt graupel (applied)", "P_rain in, this pass", "P_snow in, this pass",
+                    "P_graupel in, this pass", "snow melted [mm/d]", "graupel melted [mm/d]", "rain lost to P_max_flux",
+                    "FINAL S_r", "FINAL S_s", "FINAL S_g" };
                 int cnt[RP_L];
                 for (int l = 0; l < RP_L; l++) {
                     cnt[l] = 0;
