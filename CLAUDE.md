@@ -771,6 +771,47 @@ Byte check (psfix_2026-11-29/bytecheck.sh, 2 it from scratch, 4 threads, every w
 binary with `ATM_PS_FIXED=0` against the knob binary unset (the old anchor; the knob's only code is a ternary around the
 old expression -- no pre-knob binary was kept), 16 / 16 output files identical; the new default against the same, 1 / 16.
 
+## `ATM_PRECIP_DIMENSIONAL` and `ATM_MELT_LIMIT` (2026-11-30), BOTH DEFAULT 1, =0 restores; probes `ATM_CLOUD_PROBE` / `ATM_RATE_PROBE`, default 0
+
+**This changes the defaults: every number in this file from before it belongs to the old branch** (`ATM_PRECIP_DIMENSIONAL=0
+ATM_MELT_LIMIT=0`). In this tree only: ATHAD and ATHAD_COND keep `ATM_PRECIP_DIMENSIONAL` off and do not have `ATM_MELT_LIMIT`.
+Byte check of the flip (python/defaults_2026-11-30, 2 it from scratch, 4 threads, every writer at 2, against `ff6082e`): new with
+both `=0` = old unset, 16 / 16 files; new unset = old with both `=1`, 16 / 16; control, new unset against old unset, 9 / 16.
+
+- **`ATM_PRECIP_DIMENSIONAL`**: the collection and melting kernels read the precipitation flux in kg/(m2 s) instead of the flux
+  divided by its surface value, which made it ~1 in the lower column and inflated the rates (comment in `ThreeCatIceScheme.h`).
+
+- **`ATM_CLOUD_PROBE=1`** (`1675dc1`, print-only): T, vapour, cloud, ice and c/q_sat after every stage of the time loop, levels
+  1-8, equator mean. Byte check (2 it, 4 threads, every writer at 2): 16 / 16 output files identical with it off and on.
+- **`ATM_RATE_PROBE=1`** (`680af84`, print-only): every ice-scheme rate before the `S_max` cap, with its inputs, same levels;
+  since `ff6082e` also the fluxes, the melt and S_r / S_s / S_g after the flux update. Byte check 16 / 16 off and on.
+- **`ATM_MELT_LIMIT=1`** (`ff6082e`, `ThreeCatIceScheme.h`; needs `ATM_PRECIP_BANDS`, default on). Without it, melting has no supply
+  limit and is not taken out of the falling snow and graupel, so the same snow melts again at every warm level. With it, at or
+  above 0 C: melt <= the flux entering the cell, the rest goes back to `S_s` / `S_g` and out of `S_r`, and the melted flux is
+  not passed down. Byte check of `ff6082e`, where it was still
+  default 0: unset 16 / 16, unset + rate probe 16 / 16, `=1` 9 / 16 (control).
+
+**Measured, both with `ATM_PRECIP_DIMENSIONAL=1`** (python/melt_2026-11-30, 20 it, 24 threads, knob 0 -> 1): snow / graupel at
+equator levels 1-8 259 / 34 -> 0 mm/d; the saved RK4 temperature there -0.004 .. -0.021 -> 0.000 K per iteration.
+
+**The dip below saturation at ~1-3 km does not form with both knobs on** (python/dip_2026-11-30/P2 against
+python/subsat_2026-11-30/P0: same config and settings, 200 it, 24 threads, `ATM_PROGNOSTIC_T=0 ATM_SFC_COUPLE=1` at ACCEL 1; P0 has
+both off and ran on an earlier binary, the steps between covered by 2-iteration byte checks; P2 took 21 min). Equator mean, it 200:
+
+| level (height) | c/q_sat after `densities()`, P0 | P2 | T after RK4, it 1 | P0, it 200 | P2, it 200 |
+|---|---|---|---|---|---|
+| 2 (1.0 km) | 0.870 | 0.998 | 350.0 K | 341.2 | 350.0 |
+| 3 (1.6 km) | 0.832 | 1.013 | 346.7 K | 324.5 | 346.7 |
+| 4 (2.2 km) | 0.867 | 1.047 | 343.0 K | 315.4 | 343.1 |
+| 8 (5.2 km) | 1.140 | 1.071 | 324.8 K | 304.4 | 324.9 |
+
+In the printed equator column (k = 0) the excess above saturation shrinks too, at 11.7 km 3.6 -> 1.07 and at 14.6 km 22.9 -> 2.9
+times saturation, but not in the 221 K top (18 km: 34 -> 39). **What this does not show:** the two knobs were not separated; P2
+stays near its starting state, which does not make it a correct climate; RK4 still starts from saved copies that miss the moist block's
+changes (register row HAD-RK-BASE); rain is at `P_max_flux` everywhere, so the printed 259.2 mm/d is the cap, not a rainfall;
+RK4's water and heat terms are still scaled inconsistently (HAD-S-RATES); the water drift against frozen weights is -2.64 %,
+nearly all in the first 20 iterations (it 20 -> 200: -2.635 -> -2.639 % in P2, -2.64 -> -2.78 % in P0), cause not known.
+
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 
 Register row PERID-TRACE-CHEM. `atmosphere/TraceGasAtm.h` (the full derivation is its header comment). WHY: SO2 and

@@ -254,8 +254,8 @@ private:
         std::vector<double> rp_buf(rp_on ? (size_t)RP_N * RP_L * m.km : 0, 0.0);
         std::vector<char>   rp_set(rp_on ? (size_t)RP_L * m.km : 0, 0);
 
-        // ATM_MELT_LIMIT=1 (default 0) -- MELTING IS LIMITED BY SUPPLY AND TAKEN OUT OF THE FLUX (register row HAD-S-RATES).
-        // Shipped, S_s_melt / S_g_melt have no supply limit, and above 0 C the snow and graupel fluxes pass down unchanged
+        // ATM_MELT_LIMIT (DEFAULT 1 since 2026-11-30, =0 restores) -- MELTING IS LIMITED BY SUPPLY AND TAKEN OUT OF THE FLUX (register row HAD-S-RATES).
+        // With 0, S_s_melt / S_g_melt have no supply limit, and above 0 C the snow and graupel fluxes pass down unchanged
         // (prod_s / prod_g are gated on t_u < t_0), so the same snow melts again at every level: in ATHAD_PERID 259.2 mm/d
         // of each falls through air at 52-79 C. With 1, in cells at or above t_0:
         //   - melt = min(max(0, melt), P_in / (rho h)), P_in = the flux that enters the cell in THIS pass, h = the length the
@@ -264,8 +264,8 @@ private:
         //   - the part that cannot melt goes back to S_s / S_g and out of S_r, so the RK4 pair (and -L_fusion) stays exact;
         //   - the melted flux rho h melt is taken out of the snow / graupel flux passed to the level below; the rain gets it
         //     through S_r as before. P_max_flux still caps the rain flux and can discard part of it (counted below).
-        // Only with ATM_PRECIP_BANDS on (default). Sublimation (S_s_dep, S_g_dep) is NOT limited here. 0 = unchanged.
-        static const bool melt_limit = [](){ const char* e = getenv("ATM_MELT_LIMIT"); return e && atoi(e) != 0; }();
+        // Only with ATM_PRECIP_BANDS on (default). Sublimation (S_s_dep, S_g_dep) is NOT limited here. 0 = the old melting.
+        static const bool melt_limit = [](){ const char* e = getenv("ATM_MELT_LIMIT"); return !e || atoi(e) != 0; }();
 
         // Thread-local accumulators for the OMP reduction
         double local_max_rain = 0.0, local_max_snow = 0.0, local_max_graupel = 0.0;
@@ -317,7 +317,7 @@ private:
                             const char* e = getenv("ATM_FALLSPEED_RHO"); return e && atoi(e) != 0; }();
                         constexpr double rho_ref_fall = 1.2041;      // kg/m3, Earth surface air
 
-                        // ATM_PRECIP_DIMENSIONAL=1 — THE FLUX IS NORMALISED TWICE.
+                        // ATM_PRECIP_DIMENSIONAL (DEFAULT 1 since 2026-11-30, =0 restores) — THE FLUX WAS NORMALISED TWICE.
                         //
                         // These power laws invert the Marshall-Palmer flux/content relation. For
                         // an exponential size distribution the flux is P = B*lambda^-4.5 and the
@@ -349,9 +349,9 @@ private:
                         // Both caps (S_max, P_max_flux) remain, so the dimensional branch cannot
                         // reintroduce the NaN it was guarding against.
                         //
-                        // Default off; off-branch bit-identical.
+                        // Default on in ATHAD_PERID only, together with ATM_MELT_LIMIT (the pair was measured together over 200 it).
                         static const bool precip_dim = [](){
-                            const char* e = getenv("ATM_PRECIP_DIMENSIONAL"); return e && atoi(e) != 0; }();
+                            const char* e = getenv("ATM_PRECIP_DIMENSIONAL"); return !e || atoi(e) != 0; }();
 
                         constexpr double P_norm_floor = 1.0e-6;      // kg/(m2*s) ~0.09 mm/d
                         double P_rain_0    = precip_dim ? 1.0 : std::max(m.P_rain.x[0][j][k],    P_norm_floor);
