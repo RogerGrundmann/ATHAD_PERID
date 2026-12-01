@@ -96,6 +96,7 @@ static void damp_wiggles_c(Array& c, const std::vector<std::vector<int>>& i_topo
 // change and q >= 0 stays; the pole rows have W = 0 and take no part. The zonal pass is unchanged. Temperature is not touched.
 // ATM_C_NO_MERID=1 (default 0 = off; modes 1 and 2 only): no meridional pass for VAPOUR (cloud and ice keep theirs, the zonal pass
 // stays). The pass moves vapour to the colder poles, where it condenses; with ATM_RK_MOIST_BASE=1 that cloud stays (pair P0 / P1).
+// ATM_CLOUD_NO_MERID=1 (default 0 = off; modes 1 and 2 only): the same for the CLOUD WATER (ice keeps its pass).
 static int moistSmoothMode()
 {
     static const int v = [](){ const char* e = getenv("ATM_MOIST_SMOOTH"); const int n = e ? atoi(e) : 0; return (n == 1 || n == 2) ? n : 0; }();
@@ -122,7 +123,10 @@ static void dampMoist(Array& q, const Array& p_stat, const std::vector<std::vect
     static const bool no_merid_c = [](){ const char* e = getenv("ATM_C_NO_MERID"); const bool on = e && atoi(e) != 0;
         if (on) printf("      ATM_C_NO_MERID=1: no meridional smoothing of the vapour\n");
         return on; }();
-    const bool merid = !(is_c && no_merid_c);
+    static const bool no_merid_cloud = [](){ const char* e = getenv("ATM_CLOUD_NO_MERID"); const bool on = e && atoi(e) != 0;
+        if (on) printf("      ATM_CLOUD_NO_MERID=1: no meridional smoothing of the cloud water\n");
+        return on; }();
+    const bool merid = !(is_c && no_merid_c) && !(no_merid_cloud && std::string(name) == "cloud");
     if (merid) {
     #pragma omp parallel for collapse(2) schedule(static) reduction(+:before,after,before_d,after_d) reduction(min:q_min)
     for (int i = 1; i < im; i++) {                                      // meridional, flux form

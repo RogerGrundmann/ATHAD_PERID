@@ -1435,6 +1435,47 @@ it 4 / 16; meridional passes c 0, cloud 2, ice 2, at most 6e-16, nothing negativ
   a thin growing layer, not grid noise.
 - NOT a default: one limit missed, polar cloud still growing. 200 it are ~2 min of horizontal transport.
 
+## `ATM_CLOUD_NO_MERID=1` -- no meridional smoothing of the CLOUD WATER in `ATM_MOIST_SMOOTH` = 1, 2 (2026-12-01), default 0 = off
+
+Register rows HAD-RK-BASE, HAD-S-RATES. `dampMoist()`: skips only the meridional pass of cloud (set-up call included); zonal pass, vapour and ice
+unchanged; no effect in mode 0. python/nocmerid_2026-12-01 (`run.sh`, `gate.py` with its checksum, `cmp.py`, `where.py`, `spike.py`); figures
+ATHAD/doc/perid_nocmerid_results.png, and perid_cloud_filter_draft.png (option 3 for the cloud, offline, not in the model).
+
+**Byte check** (2 it, 4 threads, every writer at 2, against `965a2f6`'s source): defaults, the knob in mode 0, and C + `ATM_C_NO_MERID=1` without the knob
+16 / 16 each; with it 4 / 16, only ice gets meridional passes (1.4e-16, nothing negative). `make test` passes. **W1 = V1 + the knob**, 200 it, 24
+threads, 1298 s, exit 0, no NaN. Limits fixed before the code (V1's numbers known), not changed; `gate.py` tried on V1 first rejected it.
+
+| (slice k = 87; poles = 8 rows at each) | V1 | W1 | limit (W1) |
+|---|---|---|---|
+| cloud column 86 N, it 50 -> 200 [mm] | +3.861 | -0.042 = **1.1 %** | 10 % of V1's, up or down: met |
+| largest change at any latitude [mm] | 4.60 | +0.46, a narrow peak at the equator | 1: met |
+| largest \|S_r\|, poles, it 50 -> 200 [g/(kg s)] (cap 1) | 0.0064 -> 0.0172 | 0.0056 -> 0.0058 | +10 %: met |
+| falling graupel (global maximum) | 0 of 201 | 0 of 201 | 0: met |
+| **meridional zigzag, cloud, rest, it 50 / 100 / 150 / 200** | 0.0003 / 0.0005 / 0.0003 / 0.0005 | 0.0185 / 0.0216 / 0.0240 / **0.0262** | 0.02 and +20 % (it is +42 %): **BOTH NOT MET** |
+| **vertical zigzag, cloud, rest, it 200** | 0.0671 | **0.0810** | V1 + 20 % (it is +21 %): **NOT MET** |
+| **vertical zigzag, ice, poles, it 50 -> 200** | 0.372 -> 1.002 | 0.373 -> **0.475** (+27 %) | +20 %: **NOT MET** |
+| meridional zigzag, cloud, poles, largest of it 50-200 | 0.0006 | 0.0028, flat | 0.02, +20 %: met |
+| meridional zigzag, vapour, poles / rest, it 200 | 0.00275 / 0.00098 | 0.00275 / 0.00089, flat | 0.005, +20 %: met |
+| air-row water, it 2 -> 200, frozen weights / current masses | -0.0043 / -0.0051 % | -0.0041 / -0.0051 % | 0.02 % (frozen): met |
+| c/q_sat at 18 km, equator / SaturationAdjustment % per call / OLR, last | 0.998 / -0.0047 / 138.33 | 0.998 / -0.0047 / 138.33 W/m2 | |
+
+All the other limits of `gate.py` are met.
+
+- **Confirmed by the model:** today's cloud pass caused what was left of the polar build-up in V1.
+- **The cloud noise is one spike:** level 15 (13.1 km), 58 N and S, 0.142 g/kg at it 200 against 0.045 in the rows beside it. It grows by +0.0369,
+  +0.0142, +0.0108, +0.0091 g/kg per 50 it: slower, not stopped. Without level 15 at 55-61 degrees the meridional noise is 0.00094-0.00095 from it 50
+  on, and without the columns at 55-61 degrees the vertical noise is 0.0702 (V1 0.0697). **That part was left out AFTER seeing the spike, so it does
+  not replace the limits.** One level below, T = 0 C falls between 57 and 58 degrees, and at 13.1 km T itself is not monotonic there
+  (-13.22, -12.82, -13.07 C at 59, 58, 57). In V1 the cloud pass smooths this place. The source of the cloud at 58 is NOT traced.
+- **S_r at 87 S, 9.2 km still rises with flat cloud:** 0.00423 -> 0.00576 (+36 %, it 50 -> 200) while cloud stays 0.3337 g/kg. V1's 2.7 times
+  there is therefore not from more cloud alone. The limit is on the LARGEST polar |S_r|, which another cell holds until it 150, so it is met; at
+  it 200 this cell is the largest. Not traced.
+- **Polar ice looks like a layer, not level-to-level noise, but the limit is not met:** one turning point per column at every time; the absolute 4th
+  difference FALLS (6.5e-4 -> 5.5e-4 g/kg, it 50 -> 200) while the relative one rises, as thin ice at 14.6 km (86 N: 0 -> 0.0013 g/kg) passes the
+  0.001 g/kg threshold. That this is the cause of the rise is likely, not tested.
+- Option 3 (offline, W1's own cloud at it 200, no source): 5 passes cut the spike from 0.142 to 0.084 g/kg. It would treat the symptom.
+- NOT a default. 200 it are ~2 min of horizontal transport.
+
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 
 Register row PERID-TRACE-CHEM. `atmosphere/TraceGasAtm.h` (the full derivation is its header comment). WHY: SO2 and
