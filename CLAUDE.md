@@ -1217,11 +1217,11 @@ controls `=1` and `=2` 2 / 16 each. `make test` passes. B's vertical pass keeps 
 
 - **The supersaturation at 13-18 km is made by the vertical smoothing of the vapour: now tested by a run.** Without that pass the start is
   saturated to 2 % at every latitude of the slice. B keeps it. At it 20 C is below saturation there after `densities()` with cloud present;
-  RK4's own state is saturated to 1 % (HAD-RK-BASE; not traced further).
+  RK4's own state is saturated to 1 % (HAD-RK-BASE; traced to the radiation, next section).
 - **B makes graupel fall** (j = 144, 11.7 km), so with B the graupel factor, left for later, is no longer multiplied by zero.
-- **C brings `phase_split` back**: 0.0643 mm per call (about the +0.0039 % of the budget) against 1e-6. It is probably also what empties
+- **C brings `phase_split` back**: 0.0643 mm per call (about the +0.0039 % of the budget) against 1e-6. It was suspected of emptying (NOT the cause, next section)
   the ice at 14.6 km between two levels that have some (RK4's ice there, 0.0063, becomes 0.00015 in SaturationAdjustment). That pattern is the same
-  at it 2, 10 and 20 and is not in RK4's ice, so it does not grow here. `ATM_SAT_PHASE_AVAIL=1` is the existing fix, NOT tested with C.
+  at it 2, 10 and 20 and is not in RK4's ice, so it does not grow here. `ATM_SAT_PHASE_AVAIL=1` stops the added water (tested, next section).
 - **Noise with C is not settled.** Vapour's zigzag measure is higher but steady (rms 0.0551 at the start, 0.0557 at it 20); that of cloud and ice
   rises (cloud 0.075 -> 0.197, ice 0.34 -> 0.81; in M0 cloud 0.023 -> 0.053, ice 0.108 -> 0.109), and it also counts sharp cloud edges
   and the phase_split gap. RK4 drops the moist block's changes, so it cannot build up here: step 3 decides.
@@ -1233,6 +1233,46 @@ the ground row's cloud" (section above, as first written) was wrong, `bcRadius()
 drift at it 20 is -0.162 (0) / +0.326 (B) / -0.040 % (C), and the total cloud of B is 0.51 % of the water above M0's. That is roughly what
 1.1 g/kg in the ground layer's air (0.77 bar) amounts to, about 0.6 % (equator value, estimate). So the drifts of the three arms do not
 compare their smoothing, and a drift limit in step 4 should count the air rows only. Not changed; noted under HAD-SURF-BC.
+
+## C with `ATM_SAT_PHASE_AVAIL=1`, and why the RK4 fix must also handle the radiation (2026-12-01), NO CODE CHANGED
+
+Register row HAD-RK-BASE. Run MP = MC + `ATM_SAT_PHASE_AVAIL=1` (python/moistsmooth_2026-12-01, the program of `80d6fb7`, 20 it, 24 threads, 148 s, no NaN;
+`cmp_MP.py`). Figure and proposal: ATHAD/doc/perid_rk4_draft.png (`perid_rk4_draft.py`); the fix is NOT written.
+
+| it 20 | C (MC) | C + PHASE_AVAIL (MP) |
+|---|---|---|
+| phase_split, mm per call | 0.0643 | **0** |
+| moist block, % of the water per call | +0.0014 | -0.0024 (the meridional smoothing) |
+| ice at 14.6 km, equator | 0.00015 | **0.00002 g/kg: the gap is NOT from phase_split** (cause not found) |
+| cloud at 16.2 km, equator | 0.0405 | 0.0143 g/kg |
+| e/p_sat, levels 13-18, all latitudes | 0.566-0.958 | 0.566-0.958 |
+| OLR / snow cut off at the cap | 138.36 / 0.2 | 138.37 W/m2 / 0.0 mm/d |
+| zigzag rms, levels 2-18: vapour / cloud / ice | 0.056 / 0.20 / 0.81 | 0.056 / 0.23 / 0.55 |
+
+**The moist step sees air that the radiation has just cooled, and nothing else keeps that change.** `apply_radiative_heating()` runs AFTER
+`storeIntermediateData3D()`, so RK4 does not use its change of T; the next moist step does; `densities()` then puts T back. Measured (cloud
+probe, equator mean, levels 11-18, MP at it 20): the radiation's change per iteration is -0.97 K at 8.1 km to -1.75 K at 18.0 km, not a
+physical rate (the 5 % blend per call). vapour / q_sat is 0.991-0.998 after RK4, 1.054-1.242 at the moist step, 0.804-0.973 after
+`densities()`, with cloud. So in C the excess that is condensed at these levels at every call comes from that cooling (in 0 and B the smoothed vapour
+adds to it), and it is why the air is below saturation after `densities()` (the question left open in the section above).
+
+**Consequence for the RK4 copy:** a copy after the moist block alone would keep that subsaturation with cloud (estimate: about the 0.80-0.97
+above). Proposed, all behind one default-off knob, only in iterations with a moist step:
+1. before SaturationAdjustment, T back to the saved copy (no radiation change); only while T is prescribed (`ATM_PROGNOSTIC_T=0`);
+2. after `densities()` and BEFORE the sea evaporation, copy T, c, cloud, ice and gr to RK4's saved copies (rows 1 .. im-2);
+3. take `S_c_c` out of the RK rates (with `ATM_RATE_SCALE=1` it would add ~0.3 % of the condensation again per moist call at level 3).
+
+Because the copy is before `waterVapourEvaporation()`, RK4 still drops its air part. That routine adds +0.0035 % of the water per call (S0, ground
+row included; the air part not measured) and has no physical rate: all of it, 0.05 mm every 1.2 s, would be ~3 700 mm/d. A separate decision of the
+user. The latent heat is still dropped by `densities()` (HAD-PROG-T).
+
+**Is C the best smoothing? Not shown; it is the cleanest reference for the RK4 test.** C turns off the numerical filter only: RK4's wind
+transport and turbulent diffusion still mix c, cloud and ice vertically. The filter is not physical mixing: one 1-2-1 pass per moist call
+acts like K = 0.25 dz^2 / 1.2 s = 5.4e4 (0.5 km) to 5.9e5 m2/s (16.2 km), 19 x more with the L_atm time unit, while the model's own cap
+on the eddy viscosity is 1000 m2/s. **But the physical mixing may be too weak:** the default convection scheme moves no water, the saved eddy
+viscosity is 0 at 13.1 and 16.2 km (M0; the log labels the non-dimensional `nue` m2/s, so its values are not used here), and the radial
+metric mis-scales vertical transport (HAD-METRIC). If noise grows with C, filter it selectively and conservatively instead of going back
+to 1-2-1: for vapour a flux on vapour / q_sat, which leaves a saturated column alone; for cloud and ice a higher-order filter. An idea only, not written.
 
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 
