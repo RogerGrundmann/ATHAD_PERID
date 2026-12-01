@@ -94,6 +94,8 @@ static void damp_wiggles_c(Array& c, const std::vector<std::vector<int>>& i_topo
 // flux form too (2026-12-01, after ATM_RK_MOIST_BASE made its loss of 0.0024 % of the water per call real): between two
 // latitude rows F = 0.25 min(W_j, W_j+1) (q_j+1 - q_j), W = cos(lat) dp, air rows only. A level's sum of W q does not
 // change and q >= 0 stays; the pole rows have W = 0 and take no part. The zonal pass is unchanged. Temperature is not touched.
+// ATM_C_NO_MERID=1 (default 0 = off; modes 1 and 2 only): no meridional pass for VAPOUR (cloud and ice keep theirs, the zonal pass
+// stays). The pass moves vapour to the colder poles, where it condenses; with ATM_RK_MOIST_BASE=1 that cloud stays (pair P0 / P1).
 static int moistSmoothMode()
 {
     static const int v = [](){ const char* e = getenv("ATM_MOIST_SMOOTH"); const int n = e ? atoi(e) : 0; return (n == 1 || n == 2) ? n : 0; }();
@@ -117,6 +119,11 @@ static void dampMoist(Array& q, const Array& p_stat, const std::vector<std::vect
     long double before = 0.0L, after = 0.0L;
     double before_d = 0.0, after_d = 0.0, q_min = 0.0;
     AtomUtils::damp_wiggles(q, &i_topography, false, false, true);       // zonal
+    static const bool no_merid_c = [](){ const char* e = getenv("ATM_C_NO_MERID"); const bool on = e && atoi(e) != 0;
+        if (on) printf("      ATM_C_NO_MERID=1: no meridional smoothing of the vapour\n");
+        return on; }();
+    const bool merid = !(is_c && no_merid_c);
+    if (merid) {
     #pragma omp parallel for collapse(2) schedule(static) reduction(+:before,after,before_d,after_d) reduction(min:q_min)
     for (int i = 1; i < im; i++) {                                      // meridional, flux form
         for (int k = 0; k < km; k++) {
@@ -137,7 +144,8 @@ static void dampMoist(Array& q, const Array& p_stat, const std::vector<std::vect
             }
         }
     }
-    if (check)
+    }
+    if (check && merid)
         printf("      [moist flux] %-5s meridional pass: sum(dp cos q) %.10Le -> %.10Le, relative change %+.2Le, lowest value %+.2e (plain double sums: %+.2e)\n",
                name, before, after, (before > 0.0L) ? after / before - 1.0L : 0.0L, q_min, (before_d > 0.0) ? after_d / before_d - 1.0 : 0.0);
     for (int j = 0; j < jm; j++)

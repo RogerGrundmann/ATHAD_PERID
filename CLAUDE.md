@@ -1395,6 +1395,46 @@ The wind maxima are equal to every printed digit, and there are no dry latitudes
   `P_graupel mean ... max` line (every iteration) is nonzero from it 140. Why is not traced. `gate.py` used the first; the second is 0 in all of
   R1, R2 and P0, so their "no graupel" stands. Use the second.
 
+## `ATM_C_NO_MERID=1` -- no meridional smoothing of the VAPOUR in `ATM_MOIST_SMOOTH` = 1, 2 (2026-12-01), default 0 = off
+
+Register rows HAD-RK-BASE, HAD-S-RATES. `dampMoist()`: skips only the meridional pass of c (set-up call included, so it 0 differs slightly);
+the zonal pass and cloud / ice are unchanged; no effect in mode 0. Why: the pair P0 / P1 above. python/novmerid_2026-12-01 (`run.sh`, `gate.py`
+with its checksum, `passes.py`, `cmp.py`, `where.py`, `offline.py`), figures ATHAD/doc/perid_novmerid_results.png and, for the
+alternatives, perid_merid_options_draft.png (options 2 = smooth vapour / q_sat, 3 = limited higher-order filter; offline, not in the model).
+
+**Byte check** (2 it, 4 threads, every writer at 2, against `998025d`): defaults 16 / 16, the knob in mode 0 16 / 16, C without the knob 16 / 16, C with
+it 4 / 16; meridional passes c 0, cloud 2, ice 2, at most 6e-16, nothing negative. `make test` passes. **V1 = P1 + the knob**, 200 it, 24 threads, 1313 s, exit
+0, no NaN. The limits were fixed before the build (P1's numbers known) and not changed; `gate.py` was tried on P1 first and rejected it.
+
+| (slice k = 87; poles = 8 rows at each) | P1 | V1 | limit (V1) |
+|---|---|---|---|
+| cloud column 86 N, it 50 -> 200 [mm] | +38.96 | +3.86 = **9.9 %** | 10 %: met, just |
+| largest rise at any latitude [mm] | 45.94 | 4.60 | 5: met |
+| iterations with falling graupel (global maximum) | 61 of 201 | 0 of 201 | 0: met |
+| **largest \|S_r\|, poles, it 50 -> 200 [g/(kg s)]** (cap 1) | 0.0286 -> 0.0432 | 0.0064 -> **0.0172** | +10 %: **NOT MET**, still rising |
+| meridional zigzag, vapour, poles / rest, it 200 | 0.00089 / 0.00016 | 0.00275 / 0.00098 | 0.005, +20 % growth: met |
+| same, cloud (largest of it 50-200) | 0.0055 / 0.0041 | 0.0006 / 0.0005 | 0.02: met |
+| vertical zigzag, vapour, poles / rest, it 200 | 0.0591 / 0.0535 | 0.0610 / 0.0538 | P1 + 20 %: met |
+| **vertical zigzag, ice, poles, it 50 -> 200** (no limit) | 0.43 -> 0.37 | 0.37 -> **1.00**, rising | none set |
+| same, rest | 0.35 -> 0.46 | 0.26 -> 0.23 | none set |
+| air-row water, it 2 -> 200, frozen weights / current masses | -0.0061 / -0.0053 % | -0.0043 / -0.0051 % | 0.02 % (frozen): met |
+| c/q_sat, 18.0 km, equator, it 2 -> 200 | 0.997 -> 0.978 | 0.997 -> 0.998, flat since it 80 | |
+| e/p_sat maximum, levels 1-12 | 1.009 | 1.0001 | |
+| SaturationAdjustment, vapour % per call, it 200 | -0.0047 | -0.0047 | |
+| OLR, last [W/m2] | 138.26 | 138.33 | |
+
+- **Confirmed by the model:** the vapour pass causes most of the polar build-up (a tenth is left), the drying at 18 km and the
+  e/p_sat maximum of 1.009. It does not cause the residual condensation per call, which is unchanged.
+- **What is left is consistent with the CLOUD pass** (`offline.py`, arithmetic, not a model run): from V1's OWN state at it 50, 75 cloud passes alone give
+  +3.92 mm at 86 N (model +3.86), +4.67 at 89 N (+4.60); all latitudes rms difference 0.085 mm of 1.24, correlation 0.998. **The earlier forecast for
+  option 1 had the wrong sign next to the pole** (-1.6 mm at 86 N, -12 at 89 N): it started from P1's state, where cloud was already piled up.
+- S_r peaks at 87 S, 9.2 km. There cloud rises 8 % (0.350 -> 0.379 g/kg, it 50 -> 200) and |S_r| 2.7 times. That the cloud rise is the cause is
+  likely, not tested.
+- The vapour zigzag is 3 (poles) to 6 (rest) times P1's, only in levels 14-18; it is flat at the poles, and in the rest it rises slowly from it 100
+  (0.00090 -> 0.00098). The polar ice rise is not traced: ice sits in one or two levels there (86 N, 13.1 km: 0.0067 -> 0.0104 g/kg), so it may be
+  a thin growing layer, not grid noise.
+- NOT a default: one limit missed, polar cloud still growing. 200 it are ~2 min of horizontal transport.
+
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 
 Register row PERID-TRACE-CHEM. `atmosphere/TraceGasAtm.h` (the full derivation is its header comment). WHY: SO2 and
