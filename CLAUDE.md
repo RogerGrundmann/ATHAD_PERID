@@ -1157,6 +1157,37 @@ after stage 1 because `step1.py` exited with a numpy bool; `run2.sh` repeats its
   rates of level i+1 by the thickness of level i, ~8 % thinner.
 - The graupel variable grows but has no flux, so the graupel factor still multiplies zero.
 
+## Where the moist block's +0.022 % of water per call comes from: the smoothing (2026-12-01), `ATM_MOIST_BUDGET`, print-only
+
+Register row HAD-RK-BASE (asked before the RK4 copy). `ATM_MOIST_BUDGET=1` (default 0) prints the change of c, cloud, ice and gr per part of
+the moist block, with `waterBudget()`'s frozen weights, in % of the reference water; `[moist smooth]` repeats the smoothing of ice, c and
+cloud on copies, one direction at a time (k, j, i, `damp_wiggles`' order). Byte check (python/moistgain_2026-12-01, 2 it, 4 threads, every
+writer at 2, against `ba7ef5e`): unset 16 / 16, on 16 / 16. `make test` passes. Run G: 20 it, 24 threads, 159 s, no NaN, defaults
+(`ATM_RATE_SCALE` off), `ATM_SFC_COUPLE=1` at ACCEL 1, `ATM_PROGNOSTIC_T=0`. Iteration 20 (the totals at it 2 and 10 are
++0.022077 and +0.022094 %):
+
+| part | % of the water |
+|---|---|
+| SaturationAdjustment (vapour -0.838, cloud +0.813, ice +0.024) | 0.000000 |
+| smoothing of vapour: meridional / vertical | -0.002462 / -0.089204 |
+| the ground row of vapour put back (`ATM_C_DAMP_GROUND`; by difference) | **+0.134814** |
+| smoothing of cloud: meridional / vertical | -0.000175 / -0.020829 |
+| smoothing of ice (vertical) | -0.000047 |
+| ice scheme, convection, the clamps, the rest up to post-moist | 0.000000 |
+| **sum / printed total / `waterBudget()` drift -0.1620 -> -0.1399** | **+0.022096 / +0.022097 / +0.0221** (0.325 mm) |
+
+- **The gain is the difference of larger errors.** `damp_wiggles` is 1-2-1 in the level number with no layer masses. Of the vertical
+  pass of vapour, the ground row loses 0.1346 % and the air levels gain 0.0454 %; the ground row is then put back, but the air
+  keeps what it took from it. **Mass weights alone would make it worse** (estimate: the layer masses are nearly equal there, so ~0.135 %
+  of vapour per call would come from the restored ground row): the exchange with that row has to go too.
+- **The vertical pass of cloud puts 0.126 % (1.86 mm per call) of the water into the ground row as cloud.** RK4 drops it today.
+- **Kept by RK4, the smoothing would add up.** n calls of a 1-2-1 pass, taken alone, spread a profile by sqrt(n/2) levels: 11
+  levels in 250 calls (500 it). That is arithmetic, not a run; the adjustment and `densities()` act against it. The same vertical pass was
+  calculated to make the supersaturation at 13-18 km (`ATM_SAT_KEEP_COLD`), also without a run.
+
+NOT shown: what any change does. In ATHAD, switching the moisture smoothing off completely (README item 84, all directions, an older
+model) let a grid-scale instability grow; the vertical direction was not tested alone, and nothing was tested here.
+
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 
 Register row PERID-TRACE-CHEM. `atmosphere/TraceGasAtm.h` (the full derivation is its header comment). WHY: SO2 and
