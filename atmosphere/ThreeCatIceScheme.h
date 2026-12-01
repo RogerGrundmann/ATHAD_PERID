@@ -43,9 +43,10 @@
 // surface on every grid, so it is grid-independent by construction and drops out of the im and
 // zeta decisions entirely.
 //
-// ATM_PRECIP_PROBE=1 selects the surface probe. DEFAULT OFF (legacy bare 23) so the four-arm
-// im x probe measurement can separate the resolution effect from the probe effect instead of
-// letting one hide inside the other. Off-branch is bit-identical.
+// ATM_PRECIP_PROBE selects the surface probe. DEFAULT 1 IN ATHAD_PERID SINCE 2026-12-01 (=0 restores the bare 23): there
+// level 23 (~29 km) never has rain, so one pass ran, on the snow flux damp_wiggles had smoothed after the previous
+// call, and the rates used snow that was not there (CLAUDE.md, "The melting layer, measured"). In warm air the second
+// pass uses the snow that arrives; above the freezing level two passes (iter_prec_end) are not converged.
 //
 // NOTE: the same bare 23 is still present in ZeroCatIceScheme.h (2 sites) and
 // OneCatIceScheme.h (4 sites). Neither is the configured scheme, so both are latent rather
@@ -53,7 +54,7 @@
 static inline int precipProbeLevel(const cAtmosphereModel& m)
 {
     static const bool surface_probe = [](){
-        const char* e = getenv("ATM_PRECIP_PROBE"); return e && atoi(e) != 0; }();
+        const char* e = getenv("ATM_PRECIP_PROBE"); return !e || atoi(e) != 0; }();
     return surface_probe ? 0 : std::min(23, m.im - 1);
 }
 

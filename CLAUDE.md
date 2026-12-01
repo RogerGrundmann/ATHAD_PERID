@@ -985,7 +985,12 @@ OLR differences (-0.20 / +0.07 %) are below what this family quotes. `phase_spli
 What it does not show: 20 it say nothing about the slow rise at 13-18 km, and RK4 still drops this routine's direct changes
 in the loop, so the main effect is on the starting state.
 
-## The melting layer, measured (2026-12-01): `ATM_RATE_PROBE_I` / `ATM_RATE_PROBE_J`, print-only
+## The melting layer, measured (2026-12-01): `ATM_RATE_PROBE_I` / `_J` (print-only); `ATM_PRECIP_PROBE` DEFAULT 1, =0 restores
+
+**`ATM_PRECIP_PROBE` is a changed default (this tree only): every number in this file from before it, run R below included,
+belongs to the old branch** (`=0`). Byte check of the flip (python/precipprobe_2026-12-01, 2 it, 4 threads, every writer at 2,
+against `ae2226a`'s program): `=0` against it unset 16 / 16; unset against it with `=1` 16 / 16; control, unset against unset,
+4 / 16. `make test` passes. Everything below was measured while it was default 0.
 
 Register row HAD-S-RATES. `ATM_RATE_PROBE_I=<i>` (default 1) is the first of the probe's 8 levels, `ATM_RATE_PROBE_J=<j,j,..>` (default
 the equator) its rows; new lines: p, ice saturation at T, saturation at 0 C. Byte check (python/meltlayer_2026-12-01, 2 it, 4
@@ -1003,14 +1008,14 @@ no NaN, all defaults, `ATM_SFC_COUPLE=1` at ACCEL 1, `ATM_PROGNOSTIC_T=0`; level
   there is ONE pass, and it reads the snow flux that `damp_wiggles` smoothed after the previous call. At call 10 the two warm levels
   use 194.4 and 64.8 mm/d (3/4 and 1/4 of the cap) where 259.2 and ~0 arrive. In the lower one `S_s_shed` (cloud to rain) is
   ~85 % of S_r, and `S_s_dep` takes -0.8 to -1.1e-3 g/(kg s) from that snow and sets the sign of S_v. `ATM_PRECIP_PROBE=1` (surface test,
-  default 0) gives a second pass on unsmoothed fluxes: tested, next paragraph.
+  default 0 then, 1 now) gives a second pass on unsmoothed fluxes: tested, below.
 - **Against ICON** (release-2024.01, `gscp_graupel.f90`; our printed `S_s_dep` is reproduced from the probed values, to 1 % where it
   is nearly zero): the driver q_v - q_sat(0 C) is POSITIVE in all 8 warm cells with snow, so ICON turns +4.1 to +6.9e-4 g/(kg s)
   (same snow) of vapour into rain, where this code has -1.1e-3 to +5e-6, negative in 7 of the 8. With only the
   constant corrected (2.41897 -> 0.241897) it would be -1.5e-4 to +8e-7: the driver matters as much as the constant. ICON's term
   is 2-3 % of S_r in the upper warm level, 6-7 % in the lower.
 
-**`ATM_PRECIP_PROBE=1` tested (run P = R + this setting, same program, 166 s, no NaN; `cmp_P.py`, `mismatch.py`; default still 0).** Call 10:
+**`ATM_PRECIP_PROBE=1` tested (run P = R + this setting, same program, 166 s, no NaN; `cmp_P.py`, `mismatch.py`; default 0 then).** Call 10:
 
 | | R (0) | P (1) |
 |---|---|---|
