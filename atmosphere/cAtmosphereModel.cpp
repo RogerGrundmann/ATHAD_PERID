@@ -81,6 +81,65 @@ static void damp_wiggles_c(Array& c, const std::vector<std::vector<int>>& i_topo
         for (int k = 0; k < c.km; k++) c.x[i_topography[j][k]][j][k] = ground[(size_t)j * c.km + k];
 }
 
+// ATM_MOIST_SMOOTH=<0|1|2> (default 0; register row HAD-RK-BASE) -- THE SMOOTHING OF c, cloud AND ice (set-up and moist block).
+// 0: damp_wiggles in k, j and i, and damp_wiggles_c for c: 1-2-1 in the level number, with no layer masses. Measured
+//    (ATM_MOIST_BUDGET): it adds +0.022 % of the water per call, the difference of larger errors, because the ground row of c is
+//    put back while the air keeps what it took from it; its vertical pass also puts cloud into the ground row.
+// 1 (B): the horizontal passes as before; the vertical pass in flux form on the air rows only. Between two rows
+//    F = 0.25 min(M_i, M_i+1) (q_i+1 - q_i), M = the row's air mass (dp), and M_i q_i changes by the difference of its two F:
+//    the column's water does not change, and as no row gives more than half of itself (min), q >= 0 stays. With equal
+//    masses it is the 1-2-1 filter.
+// 2 (C): the horizontal passes only.
+// In 1 and 2 the ground row of all three fields is put back, so nothing is exchanged with it. The meridional pass is
+// unchanged: no cos-lat weights, about -0.003 % per call. Temperature is not touched.
+static int moistSmoothMode()
+{
+    static const int v = [](){ const char* e = getenv("ATM_MOIST_SMOOTH"); const int n = e ? atoi(e) : 0; return (n == 1 || n == 2) ? n : 0; }();
+    return v;
+}
+static void dampMoist(Array& q, const Array& p_stat, const std::vector<std::vector<int>>& i_topography, bool is_c, const char* name)
+{
+    const int mode = moistSmoothMode();
+    if (mode == 0) {
+        if (is_c) damp_wiggles_c(q, i_topography);
+        else      AtomUtils::damp_wiggles(q, &i_topography, true, true, true);
+        return;
+    }
+    const int im = q.im, jm = q.jm, km = q.km;
+    std::vector<double> ground((size_t)jm * km);
+    for (int j = 0; j < jm; j++)
+        for (int k = 0; k < km; k++) ground[(size_t)j * km + k] = q.x[i_topography[j][k]][j][k];
+    AtomUtils::damp_wiggles(q, &i_topography, false, true, true);
+    for (int j = 0; j < jm; j++)
+        for (int k = 0; k < km; k++) q.x[i_topography[j][k]][j][k] = ground[(size_t)j * km + k];
+    if (mode != 1) return;
+
+    static const bool check = [](){ const char* e = getenv("ATM_MOIST_BUDGET"); return e && atoi(e) != 0; }();
+    double before = 0.0, after = 0.0, q_min = 0.0;
+    #pragma omp parallel for collapse(2) schedule(static) reduction(+:before,after) reduction(min:q_min)
+    for (int j = 0; j < jm; j++) {
+        for (int k = 0; k < km; k++) {
+            const int i0 = i_topography[j][k] + 1;                      // the first air row
+            auto mass = [&](int i) {                                    // dp, as in waterBudget(); a top row without one takes no part
+                const double d = (i < im - 1) ? p_stat.x[i][j][k] - p_stat.x[i+1][j][k] : p_stat.x[i][j][k];
+                return (d > 0.0) ? d : 0.0; };
+            double F_below = 0.0, q_i = q.x[i0][j][k], M_i = mass(i0);
+            for (int i = i0; i < im; i++) {
+                const double q_up = (i < im - 1) ? q.x[i+1][j][k] : 0.0;
+                const double M_up = (i < im - 1) ? mass(i + 1)     : 0.0;
+                const double F = (i < im - 1) ? 0.25 * std::min(M_i, M_up) * (q_up - q_i) : 0.0;
+                const double q_new = (M_i > 0.0) ? q_i + (F - F_below) / M_i : q_i;
+                q.x[i][j][k] = q_new;
+                if (check) { before += M_i * q_i; after += M_i * q_new; q_min = std::min(q_min, q_new); }
+                F_below = F; q_i = q_up; M_i = M_up;
+            }
+        }
+    }
+    if (check)
+        printf("      [moist flux] %-5s vertical pass: sum(dp q) %.10e -> %.10e, relative change %+.2e, lowest value %+.2e\n",
+               name, before, after, (before > 0.0) ? after / before - 1.0 : 0.0, q_min);
+}
+
 
 using namespace std;
 using namespace tinyxml2;
@@ -612,6 +671,7 @@ static void moistBudget(cAtmosphereModel& m, const char* stage, int iter_n)
 static void moistSmooth(cAtmosphereModel& m, const char* name, const Array& field, int iter_n)
 {
     if (!MoistBudget::on() || m.m_air_levels.empty() || m.m_q_h2o_fixed_ref <= 0.0) return;
+    if (moistSmoothMode() != 0) return;                                 // the copies repeat mode 0 only
     if (!(iter_n <= 4 || iter_n % m.diagnosticStride() == 0)) return;
     Array f(field);
     const std::vector<double> a = MoistBudget::levels(m, f);
@@ -1318,9 +1378,9 @@ void cAtmosphereModel::RunTimeSlice(int Ma){
 //    goto Printout;
 
     SaturationAdjustment(*this).run();                                  // based on the initial distribution, recomputation of the cloud water and cloud ice formation in case of saturated water vapour detected
-    AtomUtils::damp_wiggles(ice,   &i_topography, true, true, true);
-    damp_wiggles_c(c, i_topography);   // ATM_C_DAMP_GROUND (see the helper)
-    AtomUtils::damp_wiggles(cloud, &i_topography, true, true, true);
+    dampMoist(ice,   p_stat, i_topography, false, "ice");               // ATM_MOIST_SMOOTH (see the helper)
+    dampMoist(c,     p_stat, i_topography, true,  "c");                 // and ATM_C_DAMP_GROUND
+    dampMoist(cloud, p_stat, i_topography, false, "cloud");
 
     ThermoAtm(*this).precipitableWater();
 
@@ -2016,13 +2076,13 @@ cout << endl << endl << endl << "      AGCM: run_3D_loop atm ...................
                 groundProbe(*this, "damp_wiggles_t (moist block)", iter_n, nm);
                 moistBudget(*this, "damp_wiggles_t", iter_n);
                 moistSmooth(*this, "ice", ice, iter_n);
-                AtomUtils::damp_wiggles(ice,   &i_topography, true, true, true);
+                dampMoist(ice,   p_stat, i_topography, false, "ice");   // ATM_MOIST_SMOOTH (see the helper)
                 moistBudget(*this, "smoothing of ice", iter_n);
                 moistSmooth(*this, "c", c, iter_n);
-                damp_wiggles_c(c, i_topography);   // ATM_C_DAMP_GROUND (see the helper)
+                dampMoist(c,     p_stat, i_topography, true,  "c");     // and ATM_C_DAMP_GROUND
                 moistBudget(*this, "smoothing of c + ground row", iter_n);
                 moistSmooth(*this, "cloud", cloud, iter_n);
-                AtomUtils::damp_wiggles(cloud, &i_topography, true, true, true);
+                dampMoist(cloud, p_stat, i_topography, false, "cloud");
                 moistBudget(*this, "smoothing of cloud", iter_n);
 
                 cloudProbe(*this, "damp_wiggles c, cloud, ice", iter_n, nm);

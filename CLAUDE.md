@@ -1180,13 +1180,59 @@ writer at 2, against `ba7ef5e`): unset 16 / 16, on 16 / 16. `make test` passes. 
   pass of vapour, the ground row loses 0.1346 % and the air levels gain 0.0454 %; the ground row is then put back, but the air
   keeps what it took from it. **Mass weights alone would make it worse** (estimate: the layer masses are nearly equal there, so ~0.135 %
   of vapour per call would come from the restored ground row): the exchange with that row has to go too.
-- **The vertical pass of cloud puts 0.126 % (1.86 mm per call) of the water into the ground row as cloud.** RK4 drops it today.
+- **The vertical pass of cloud puts 0.126 % (1.86 mm per call) of the water into the ground row as cloud.** `bcRadius()` then overwrites
+  that row (corrected; next section).
 - **Kept by RK4, the smoothing would add up.** n calls of a 1-2-1 pass, taken alone, spread a profile by sqrt(n/2) levels: 11
   levels in 250 calls (500 it). That is arithmetic, not a run; the adjustment and `densities()` act against it. The same vertical pass was
   calculated to make the supersaturation at 13-18 km (`ATM_SAT_KEEP_COLD`), also without a run.
 
 NOT shown: what any change does. In ATHAD, switching the moisture smoothing off completely (README item 84, all directions, an older
 model) let a grid-scale instability grow; the vertical direction was not tested alone, and nothing was tested here.
+
+## `ATM_MOIST_SMOOTH` -- the smoothing of c, cloud and ice (2026-12-01), default 0 = as before; 1 = B, 2 = C
+
+Register row HAD-RK-BASE. All six calls (three at set-up, three in the moist block) go through `dampMoist()` (`cAtmosphereModel.cpp`).
+**1 (B):** horizontal passes as before; vertical pass in flux form with the air masses dp, F = 0.25 min(M_i, M_i+1) (q_i+1 - q_i), air rows only.
+**2 (C):** horizontal passes only. In both, the ground row of the three fields is put back. The meridional pass and t are unchanged.
+Figures: ATHAD/doc/perid_smoothing_draft.png (sketch + offline arithmetic) and perid_smoothing_results.png (these runs).
+
+**Checks** (python/moistsmooth_2026-12-01). 2 it, 4 threads, every writer at 2, against `0decc29`: unset 16 / 16, unset + `ATM_MOIST_BUDGET` 16 / 16,
+controls `=1` and `=2` 2 / 16 each. `make test` passes. B's vertical pass keeps sum(dp q) to 2.8e-13 (2 it) / 6.9e-14 (20 it), nothing negative.
+
+**20 it, 24 threads, M0 (0) / MB (B) / MC (C)**, 163-173 s, no NaN (`ATM_RATE_SCALE` off; `cmp.py`; values at it 20):
+
+| | 0 | B | C |
+|---|---|---|---|
+| smoothing, % of the water per call | +0.0221 | -0.0020 | -0.0024 |
+| moist block, total, % per call | +0.0221 | -0.0020 | +0.0014 (phase_split, below) |
+| e/p_sat, levels 13-18, all latitudes of the slice: start, maximum | 2.30 | 2.30 | **1.02** |
+| same at it 20: range | 0.56-2.04 | 0.56-2.03 | 0.57-0.96 |
+| e/p_sat, equator, 14.6 / 16.2 / 18.0 km, it 20 | 1.11 / 1.32 / 1.99 | 1.14 / 1.36 / 1.98 | 0.88 / 0.85 / 0.80 |
+| dry latitudes below 6 km, start / it 20 | 0 / 0 | 0 / 0 | 0 / 0 |
+| ice after SaturationAdjustment, equator, 13.1 / 14.6 / 16.2 / 18.0 km | 0.013 / 0.043 / 0.050 / 0.038 g/kg | (not listed) | 0.0066 / **0.00015** / 0.023 / 0.0044 |
+| OLR [W/m2] | 136.90 | 136.89 | **138.36 (+1.1 %)** |
+| cut off at the cap, last call: rain / snow [mm/d] | 50 919 / 1 698 | 52 637 / 2 258 | 48 321 / 0.2 |
+| calls with falling graupel (of 11) | 0 | **10, up to 94 mm/d** | 0 |
+| zigzag, vapour, levels 2-18: rms / share of sign changes | 0.031 / 0.06 | 0.032 / 0.07 | 0.056 / 0.16 |
+
+- **The supersaturation at 13-18 km is made by the vertical smoothing of the vapour: now tested by a run.** Without that pass the start is
+  saturated to 2 % at every latitude of the slice. B keeps it. At it 20 C is below saturation there after `densities()` with cloud present;
+  RK4's own state is saturated to 1 % (HAD-RK-BASE; not traced further).
+- **B makes graupel fall** (j = 144, 11.7 km), so with B the graupel factor, left for later, is no longer multiplied by zero.
+- **C brings `phase_split` back**: 0.0643 mm per call (about the +0.0039 % of the budget) against 1e-6. It is probably also what empties
+  the ice at 14.6 km between two levels that have some (RK4's ice there, 0.0063, becomes 0.00015 in SaturationAdjustment). That pattern is the same
+  at it 2, 10 and 20 and is not in RK4's ice, so it does not grow here. `ATM_SAT_PHASE_AVAIL=1` is the existing fix, NOT tested with C.
+- **Noise with C is not settled.** Vapour's zigzag measure is higher but steady (rms 0.0551 at the start, 0.0557 at it 20); that of cloud and ice
+  rises (cloud 0.075 -> 0.197, ice 0.34 -> 0.81; in M0 cloud 0.023 -> 0.053, ice 0.108 -> 0.109), and it also counts sharp cloud edges
+  and the phase_split gap. RK4 drops the moist block's changes, so it cannot build up here: step 3 decides.
+
+**CORRECTION -- the ground row's cloud is a boundary formula, not physics.** `bcRadius()` ("Pattern C") sets cloud, ice, gr and co2 at i = 0 to
+3 x1 - 3 x2 + x3, floored at 0; it reproduces all six written equator values (M0 / MB / MC at it 0 and 20) to 2e-4 g/kg, e.g. B 1.0995
+against 1.0994. The old smoothing happens to give < 0, so 0; B gives 1.10 g/kg, C 0.18. RK4 updates rows 1 .. im-2 only: "RK4 drops
+the ground row's cloud" (section above, as first written) was wrong, `bcRadius()` overwrites it. **It is in the water budget**: the post-RK4
+drift at it 20 is -0.162 (0) / +0.326 (B) / -0.040 % (C), and the total cloud of B is 0.51 % of the water above M0's. That is roughly what
+1.1 g/kg in the ground layer's air (0.77 bar) amounts to, about 0.6 % (equator value, estimate). So the drifts of the three arms do not
+compare their smoothing, and a drift limit in step 4 should count the air rows only. Not changed; noted under HAD-SURF-BC.
 
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 
