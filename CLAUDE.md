@@ -1034,7 +1034,12 @@ at most; OLR (136.90), the drift and the surface rain (at its cap) are the same 
 
 Not shown: other longitudes at those levels, a longer run, or what the ICON formulas do. Rain stays at its flux cap.
 
-## `ATM_SNOW_MELT_ICON` -- snow above 0 C as in ICON (2026-12-01), default 0 = off
+## `ATM_SNOW_MELT_ICON` -- snow above 0 C as in ICON (2026-12-01), DEFAULT 1, =0 restores
+
+**This changes the default (this tree only): every number in this file from before it belongs to the old branch** (`=0`).
+Byte check of the flip (python/iconsnow_2026-12-01/flip, 2 it, 4 threads, every writer at 2, against `02d4592`'s program): `=0` against
+it unset 16 / 16; unset against it with `=1` 16 / 16; control, unset against unset, 5 / 16. `make test` passes. The tests
+below were made while it was default 0.
 
 Register row HAD-S-RATES. `ThreeCatIceScheme.h`; source: ICON `gscp_graupel.f90`, release-2024.01-public (COSMO not read). Needs
 `ATM_MELT_LIMIT` and `ATM_PRECIP_BANDS` (both default on), else it does nothing. With d0 = q_v - q_sat(0 C), and X the snow factor:
@@ -1074,6 +1079,41 @@ water by 5.9e-4 g/kg (level 2, far from the snow; not attributed, no noise floor
 
 Not shown: that ICON's fits hold at these pressures or in CO2, natural cases of the two forced branches, a longer run. RK4 still
 scales heat and water differently (the next part of step 2).
+
+## Heat and water scaling of the ice-scheme rates: units worked out, NO CODE CHANGED (2026-12-01)
+
+Register rows HAD-S-RATES (step 2, last part) and HAD-TIME. python/scaling_2026-12-01/scaling.py, no run: code reading + the equator
+column of iconsnow_2026-12-01/I1 (k = 87, it 20). With one time unit T, a rate S [1/s] belongs in RK4 as
+
+    water (c, cloud, ice, graupel: stored in kg/kg)   T S             the code has  r_humid S
+    heat  (t = T/t_0)                                 T L S/(cp t_0)  the code has  (r_humid/c_0) L S/(cp_l t_0)
+
+`r_humid` [kg/m3] stands where T [s] belongs, and heat has an extra 1/c_0 = 47.2: it is 47.2 x too large for the water moved at
+EVERY level. Both fall with the air density.
+
+**WHICH T? THE CODE USES TWO.** Horizontal transport (the planet's radius in units of `metricShellLength()`, 120 km) and Coriolis use
+**B = shell/u_0 = 15000 s, 0.600 s per iteration**. `ATM_SFC_COUPLE` and `coeff_MC_*` use **A = L_atm/u_0 = 785.9 s, 0.0314 s**.
+B/A = 19.1. Vertical transport fits neither: the legacy `exp_rm` gives a length of 10 km at the ground to 118 km at the top
+(`checkRadialMetric`, HAD-METRIC). **Every "seconds of model time" in this file uses A** (200 it = 6 s); for horizontal
+transport and Coriolis it is 120 s, and 500 it are 300 s, not 16 s. The earlier "water 0.018, heat 0.85 of the consistent value" also used A.
+
+| level (height) | water now, share of A / of B | heat now, share of A / of B |
+|---|---|---|
+| 3 (1.6 km) | 0.0176 / 0.00092 | 0.83 / 0.043 |
+| 8 (5.2 km) | 0.0115 / 0.00060 | 0.54 / 0.028 |
+| 14 (11.7 km) | 0.0049 / 0.00026 | 0.23 / 0.012 |
+| 17 (16.2 km) | 0.0025 / 0.00013 | 0.12 / 0.0063 |
+
+**What it would do** (equator, levels 1-39, the it-20 rates HELD FIXED, so upper estimates, not forecasts): vapour 1321 mm, cloud water
+184 mm, ice 0.5 mm; the rates take -0.793 mm/s out of v + c + i + g (the six rates sum to -2e-8). Over 500 it: -0.13 mm now, -12.5 mm
+with A, -238 mm with B, more than the cloud there is. At its rate the cloud lasts ~18 s at 11.7-14.6 km and ~350 s at 0.5-9 km.
+Heating: at most 1.8e-4 (A) / 3.4e-3 (B) K per iteration (13.1 km).
+
+**Two things to settle with it.** (1) The rates turn 68 500 mm/d into rain and snow here, but the surface rain is
+P_max_flux, 259.2 mm/d: the cap discards the rest. Today RK4 hardly removes that water from the air; with the right scaling it would, and
+~99.6 % would be in no printed precipitation. (2) HAD-RK-BASE: RK4 drops the condensation that refills the cloud and
+gets it only through S_c_c, so the drain could be too fast until step 3. Not changed by the scaling: lv is 2.52e6 at all T
+(the model's own L(T) is 8-10 % lower at 0.5-4 km), ls is constant, cp is the constant 947.9.
 
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 

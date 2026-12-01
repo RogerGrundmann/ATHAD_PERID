@@ -288,7 +288,7 @@ private:
         // Only with ATM_PRECIP_BANDS on (default). Sublimation (S_s_dep, S_g_dep) is NOT limited here. 0 = the old melting.
         static const bool melt_limit = [](){ const char* e = getenv("ATM_MELT_LIMIT"); return !e || atoi(e) != 0; }();
 
-        // ATM_SNOW_MELT_ICON=1 (default 0; register row HAD-S-RATES) -- SNOW ABOVE 0 C AS IN ICON (gscp_graupel.f90,
+        // ATM_SNOW_MELT_ICON (DEFAULT 1 since 2026-12-01, =0 restores; register row HAD-S-RATES) -- SNOW ABOVE 0 C AS IN ICON (gscp_graupel.f90,
         // release-2024.01-public). With d0 = q_v - q_sat(0 C) (a melting particle is at 0 C):
         //   melting, T > T_0 - 3339.5 K d0:  dep = (31282.3/p + 0.241897) d0 X   (was 2.41897 and q_v - q_ice(T_air))
         //       d0 >= 0: dep is vapour -> RAIN (S_conr); the snow only melts
@@ -301,7 +301,7 @@ private:
         // q_sat(0 C) is this model's mass fraction at p; ICON's, built from the air density, is larger by T/T_0.
         // Graupel is unchanged, its negative factor above 1.96 bar included.
         static const bool icon_snow = melt_limit && precip_bands_fix &&
-            [](){ const char* e = getenv("ATM_SNOW_MELT_ICON"); return e && atoi(e) != 0; }();
+            [](){ const char* e = getenv("ATM_SNOW_MELT_ICON"); return !e || atoi(e) != 0; }();
 
         // Thread-local accumulators for the OMP reduction
         double local_max_rain = 0.0, local_max_snow = 0.0, local_max_graupel = 0.0;
