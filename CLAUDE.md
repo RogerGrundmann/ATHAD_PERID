@@ -934,10 +934,15 @@ What it does not show: 200 it are ~6 s of model time (0.0314 s each) on a prescr
 not a converged climate; c stays 0.3-1.5 % below saturation at levels 1-8 with cloud present (HAD-RK-BASE); the fade still
 dries the top (2e-8 kg/kg at 21.9 km); rain was not looked at here; what remains of the -0.16 % drift (there by it 20) is mostly in level 0.
 
-## `ATM_SAT_KEEP_COLD` -- SaturationAdjustment no longer deletes water in cold air (2026-12-01), default 0 = off
+## `ATM_SAT_KEEP_COLD` -- SaturationAdjustment no longer deletes water in cold air (2026-12-01), DEFAULT 1, =0 restores
+
+**This changes the default: every number in this file from before it belongs to the old branch** (`ATM_SAT_KEEP_COLD=0`).
+Byte check of the flip (python/keepcold_2026-12-01/flip, 2 it, 4 threads, every writer at 2): `=0` against `b9a3d8a` 16 / 16;
+unset against `=1` on `8c45369`'s program 16 / 16; control (unset against `b9a3d8a`) 3 / 16. `make test` passes. The
+measurements below were made while it was default 0.
 
 Register rows PERID-DRY-TOP, PERID-FIRST-LAYER, HAD-RK-BASE. This tree only. `SaturationAdjustment.h` deleted water in two places, with no
-counterpart; `=1` stops both:
+counterpart (`=0` still does); `=1` stops both:
 
 - **the fade** (`clampAndFade`): c, cloud and ice times alpha(T), 0.047 at 221 K. Not needed as a limit: the supersaturation
   removal just above it already cuts c to `q_sat` and puts the excess into cloud / ice with its latent heat.
@@ -947,7 +952,7 @@ counterpart; `=1` stops both:
 `alpha_entry` (`ATM_SAT_NO_ALPHA`), the `cloud_cap` clips and the phase split are unchanged. The same cut-offs in `valueLimitationAtm()`
 and `init_vapour_cloud()` are never called.
 
-**Byte check** (python/keepcold_2026-12-01, 2 it, 4 threads, every writer at 2, against `b9a3d8a`): unset 16 / 16, control `=1` 3 / 16.
+**Byte check of `8c45369`, default 0 there** (python/keepcold_2026-12-01, 2 it, 4 threads, every writer at 2, against `b9a3d8a`): unset 16 / 16, control `=1` 3 / 16.
 **Measured** (same folder, `cmp.py`; 20 it from scratch, 24 threads, `ATM_SFC_COUPLE=1` at ACCEL 1, `ATM_PROGNOSTIC_T=0`, ~160 s each,
 no NaN; F0 off, F1 `=1`, F2 `=1` + `ATM_SAT_PHASE_AVAIL=1`):
 

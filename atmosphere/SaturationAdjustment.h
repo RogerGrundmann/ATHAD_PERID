@@ -137,8 +137,8 @@ private:
     static inline const bool sat_superheat_guard = [](){
         const char* e = getenv("ATM_SAT_SUPERHEAT"); return e ? (atoi(e) != 0) : true; }();
 
-    // ATM_SAT_KEEP_COLD=1 (default 0; register rows PERID-DRY-TOP, HAD-RK-BASE) -- this routine no longer DELETES
-    // water in cold air. Off, it does so twice, with no counterpart anywhere:
+    // ATM_SAT_KEEP_COLD (DEFAULT 1 since 2026-12-01, =0 restores; register rows PERID-DRY-TOP, HAD-RK-BASE) -- this routine no longer DELETES
+    // water in cold air. With =0 it does so twice, with no counterpart anywhere:
     //   clampAndFade       c, cloud and ice are multiplied by alpha(T) = 1/(1 + exp(-(T - t_00)/5 K)), 0.047 at 221 K.
     //                      It is not needed as a limit: the supersaturation removal just above it already cuts c to
     //                      q_sat in every cell that can condense, and puts the excess into cloud / ice with its heat.
@@ -148,7 +148,7 @@ private:
     // alpha_entry (the gain on the Newton write-back, ATM_SAT_NO_ALPHA) is NOT touched: it limits a step, it deletes nothing.
     // The cloud_cap clips and the phase split (ATM_SAT_PHASE_AVAIL) are separate and unchanged.
     static inline const bool keep_cold = [](){
-        const char* e = getenv("ATM_SAT_KEEP_COLD"); return e && atoi(e) != 0; }();
+        const char* e = getenv("ATM_SAT_KEEP_COLD"); return !e || atoi(e) != 0; }();
 
     // ATM_SATADJ_DIAG=1 -- THE WATER BUDGET OF THIS ROUTINE, CLIP BY CLIP. Print-only, default
     // off: no field is written and no branch below changes; the sums are OpenMP reductions of
@@ -856,7 +856,7 @@ private:
                     if (diag) b_cap += wm * (q_t_cap - q_t_ss);
 
                     // Existing cold fade: smoothly dry moisture toward 0 below t_00. It DELETES that water;
-                    // ATM_SAT_KEEP_COLD=1 leaves it out (see the note at keep_cold).
+                    // ATM_SAT_KEEP_COLD (default 1) leaves it out (see the note at keep_cold).
                     if (!keep_cold) {
                         const double alpha = 1.0 / (1.0 + std::exp(-(T_dim - m.t_00) / fade_K));
                         c_row[k]     *= alpha;
