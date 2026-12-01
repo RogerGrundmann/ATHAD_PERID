@@ -1316,6 +1316,43 @@ T at the moist step - T saved after RK4 0 / 1.75 K; largest change of c, cloud a
 
 Not shown: a climate, longer runs, the fix with smoothing 0 or B, or with `ATM_RATE_SCALE=1`, or `ATM_PROGNOSTIC_T=1`.
 
+## The meridional smoothing conserves water in `ATM_MOIST_SMOOTH` = 1 and 2 (2026-12-01); mode 0 (the default) is unchanged
+
+Register row HAD-RK-BASE. Why: `ATM_RK_MOIST_BASE=1` keeps the old meridional pass's loss (-0.0024 % of the water per moist call). Now, in
+`dampMoist()`, modes 1 and 2 only: F = 0.25 min(W_j, W_j+1) (q_j+1 - q_j) between latitude rows, W = cos(lat) dp, air rows only; each level's sum of W q
+does not change, q >= 0 stays, the pole rows (W = 0) take no part. The zonal pass is unchanged. `ATM_MOIST_BUDGET` now also prints the air
+rows' water with the CURRENT air masses (mm); the frozen weights only approximate it. **B and C runs from before this do not
+reproduce** (MB, MC, MP, R0, R1 used the old pass). Figure: ATHAD/doc/perid_merid_results.png.
+
+**First attempt failed, and it was rounding** (python/meridflux_2026-12-01/first_try: logs and program). The limit was 1e-12; the check read
+1.08e-12 for one pass (cloud). Its sums were plain `double` over 2.6 million cells. They are `long double` now (print-only, the double
+sums are printed beside them), **with the same limit**: the same pass reads 5.97e-16 against 1.08e-12. The limits for R2 and for
+starting the 200-iteration pair (`gate.py`) were fixed before any result of the test was read and were not changed; the pair did not start.
+
+**Second attempt: all passed.** 2 it, 4 threads, every writer at 2, against `60bb517`: defaults 16 / 16, with all probes 16 / 16; C +
+`ATM_RK_MOIST_BASE=1` against the same before 4 / 16. `make test` passes. Meridional passes (B, C) at most 6.0e-16, vertical (B) 1.9e-16, nothing
+negative. R2 = R1 with the new pass, 20 it, 24 threads, 183 s, no NaN (`gate.py` PASSED, `cmp.py`):
+
+| it 20 | R1 (old pass) | R2 (new pass) |
+|---|---|---|
+| moist step, air rows, % per call: frozen weights | -0.0024 | -0.00002 |
+| same, current masses (largest of 10 calls) | not printed | 1.4e-11 |
+| air-row water, frozen weights, it 2 -> 20 | -0.0221 % | **-0.00056 %** |
+| between moist steps (RK4 x 2, the rest), frozen weights | -0.000042 % | -0.000042 % |
+| vapour change in SaturationAdjustment, % per call | -0.0024 | -0.0047 (levelling off: -0.0045, -0.0046, -0.0047 at it 14, 18, 20) |
+| vapour / q_sat after `densities()`, equator, levels 11-18 | 0.988-1.000 | 0.988-1.000 (equal to 4 decimals) |
+| e/p_sat, levels 1-12, largest: whole slice / without the 4 rows at each pole | 1.002 / 1.000 | **1.009** (pole row, level 12) / 1.002 |
+| zigzag rms, levels 2-18: vapour / cloud / ice | 0.0546 / 0.0740 / 0.323 | 0.0545 / 0.0744 / 0.365 (+13 %) |
+| largest probed rate (86 N, level 12); largest \|S_r\| in the slice (pole side, level 12) | 0.0064; 0.0212 | **0.0122**; 0.0236 g/(kg s), cap 1 |
+| graupel falling / OLR | no / 138.35-138.37 | no / 138.35-138.37 W/m2 |
+
+- With the current masses the air rows hold 1315.669 mm at it 2 and 1315.658 mm at it 20 (-0.0008 %).
+- **The differences are largest near the poles** (slice): cloud up to 0.064 g/kg, ice 0.0033 g/kg and |S_r| 0.0071 g/(kg s) within 8 rows of a pole,
+  against 0.013, 0.0009 and 0.0003 at 20 rows or more. At the equator cloud and ice are equal to 4 decimals. Whether the poles stay quiet is for the
+  200-iteration pair.
+- Not traced: the residual condensation (+0.0022 % per call on R1's) is about as large as the loss that is gone (0.0024 %); that it is the
+  same water is a guess. The fall at 18 km (0.9968 -> 0.9940) is the same in both.
+
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 
 Register row PERID-TRACE-CHEM. `atmosphere/TraceGasAtm.h` (the full derivation is its header comment). WHY: SO2 and

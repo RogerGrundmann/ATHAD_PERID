@@ -90,8 +90,10 @@ static void damp_wiggles_c(Array& c, const std::vector<std::vector<int>>& i_topo
 //    the column's water does not change, and as no row gives more than half of itself (min), q >= 0 stays. With equal
 //    masses it is the 1-2-1 filter.
 // 2 (C): the horizontal passes only.
-// In 1 and 2 the ground row of all three fields is put back, so nothing is exchanged with it. The meridional pass is
-// unchanged: no cos-lat weights, about -0.003 % per call. Temperature is not touched.
+// In 1 and 2 the ground row of all three fields is put back, so nothing is exchanged with it, and the MERIDIONAL pass is in
+// flux form too (2026-12-01, after ATM_RK_MOIST_BASE made its loss of 0.0024 % of the water per call real): between two
+// latitude rows F = 0.25 min(W_j, W_j+1) (q_j+1 - q_j), W = cos(lat) dp, air rows only. A level's sum of W q does not
+// change and q >= 0 stays; the pole rows have W = 0 and take no part. The zonal pass is unchanged. Temperature is not touched.
 static int moistSmoothMode()
 {
     static const int v = [](){ const char* e = getenv("ATM_MOIST_SMOOTH"); const int n = e ? atoi(e) : 0; return (n == 1 || n == 2) ? n : 0; }();
@@ -109,14 +111,41 @@ static void dampMoist(Array& q, const Array& p_stat, const std::vector<std::vect
     std::vector<double> ground((size_t)jm * km);
     for (int j = 0; j < jm; j++)
         for (int k = 0; k < km; k++) ground[(size_t)j * km + k] = q.x[i_topography[j][k]][j][k];
-    AtomUtils::damp_wiggles(q, &i_topography, false, true, true);
+    static const bool check = [](){ const char* e = getenv("ATM_MOIST_BUDGET"); return e && atoi(e) != 0; }();
+    // The check's sums run over 2.6 million cells: in double their own rounding reached 1.1e-12 of the total (2026-12-01), as large as
+    // the limit of the test. They are long double now; the plain double sums are printed beside them. Print-only.
+    long double before = 0.0L, after = 0.0L;
+    double before_d = 0.0, after_d = 0.0, q_min = 0.0;
+    AtomUtils::damp_wiggles(q, &i_topography, false, false, true);       // zonal
+    #pragma omp parallel for collapse(2) schedule(static) reduction(+:before,after,before_d,after_d) reduction(min:q_min)
+    for (int i = 1; i < im; i++) {                                      // meridional, flux form
+        for (int k = 0; k < km; k++) {
+            auto weight = [&](int j) {
+                if (j <= 0 || j >= jm - 1 || i <= i_topography[j][k]) return 0.0;   // the poles have no area; air rows only
+                const double d = (i < im - 1) ? p_stat.x[i][j][k] - p_stat.x[i+1][j][k] : p_stat.x[i][j][k];
+                return (d > 0.0) ? d * std::cos((j / (double)(jm - 1) - 0.5) * M_PI) : 0.0; };
+            double F_before = 0.0, q_j = q.x[i][0][k], W_j = weight(0);
+            for (int j = 0; j < jm; j++) {
+                const double q_next = (j < jm - 1) ? q.x[i][j+1][k] : 0.0;
+                const double W_next = (j < jm - 1) ? weight(j + 1)  : 0.0;
+                const double F = 0.25 * std::min(W_j, W_next) * (q_next - q_j);
+                const double q_new = (W_j > 0.0) ? q_j + (F - F_before) / W_j : q_j;
+                q.x[i][j][k] = q_new;
+                if (check) { before += (long double)W_j * q_j; after += (long double)W_j * q_new; before_d += W_j * q_j; after_d += W_j * q_new;
+                             q_min = std::min(q_min, q_new); }
+                F_before = F; q_j = q_next; W_j = W_next;
+            }
+        }
+    }
+    if (check)
+        printf("      [moist flux] %-5s meridional pass: sum(dp cos q) %.10Le -> %.10Le, relative change %+.2Le, lowest value %+.2e (plain double sums: %+.2e)\n",
+               name, before, after, (before > 0.0L) ? after / before - 1.0L : 0.0L, q_min, (before_d > 0.0) ? after_d / before_d - 1.0 : 0.0);
     for (int j = 0; j < jm; j++)
         for (int k = 0; k < km; k++) q.x[i_topography[j][k]][j][k] = ground[(size_t)j * km + k];
     if (mode != 1) return;
 
-    static const bool check = [](){ const char* e = getenv("ATM_MOIST_BUDGET"); return e && atoi(e) != 0; }();
-    double before = 0.0, after = 0.0, q_min = 0.0;
-    #pragma omp parallel for collapse(2) schedule(static) reduction(+:before,after) reduction(min:q_min)
+    before = after = 0.0L; before_d = after_d = q_min = 0.0;
+    #pragma omp parallel for collapse(2) schedule(static) reduction(+:before,after,before_d,after_d) reduction(min:q_min)
     for (int j = 0; j < jm; j++) {
         for (int k = 0; k < km; k++) {
             const int i0 = i_topography[j][k] + 1;                      // the first air row
@@ -130,14 +159,15 @@ static void dampMoist(Array& q, const Array& p_stat, const std::vector<std::vect
                 const double F = (i < im - 1) ? 0.25 * std::min(M_i, M_up) * (q_up - q_i) : 0.0;
                 const double q_new = (M_i > 0.0) ? q_i + (F - F_below) / M_i : q_i;
                 q.x[i][j][k] = q_new;
-                if (check) { before += M_i * q_i; after += M_i * q_new; q_min = std::min(q_min, q_new); }
+                if (check) { before += (long double)M_i * q_i; after += (long double)M_i * q_new; before_d += M_i * q_i; after_d += M_i * q_new;
+                             q_min = std::min(q_min, q_new); }
                 F_below = F; q_i = q_up; M_i = M_up;
             }
         }
     }
     if (check)
-        printf("      [moist flux] %-5s vertical pass: sum(dp q) %.10e -> %.10e, relative change %+.2e, lowest value %+.2e\n",
-               name, before, after, (before > 0.0) ? after / before - 1.0 : 0.0, q_min);
+        printf("      [moist flux] %-5s vertical pass: sum(dp q) %.10Le -> %.10Le, relative change %+.2Le, lowest value %+.2e (plain double sums: %+.2e)\n",
+               name, before, after, (before > 0.0L) ? after / before - 1.0L : 0.0L, q_min, (before_d > 0.0) ? after_d / before_d - 1.0 : 0.0);
 }
 
 
@@ -643,10 +673,27 @@ struct MoistBudget {
     }
     static double sum(const std::vector<double>& v){ double a = 0.0; for (double x : v) a += x; return a; }
 };
+// The air rows' water with the CURRENT air masses (cos-lat mean of sum dp q / g, mm), which the frozen weights only approximate.
+static double moistAirMass(const cAtmosphereModel& m)
+{
+    double a = 0.0, w = 0.0;
+    #pragma omp parallel for collapse(2) schedule(static) reduction(+:a,w)
+    for (int j = 0; j < m.jm; j++)
+        for (int k = 0; k < m.km; k++) {
+            const double cl = std::cos((j / (double)(m.jm - 1) - 0.5) * M_PI);
+            w += cl;
+            for (int i = m.i_topography[j][k] + 1; i < m.im; i++) {
+                const double d = (i < m.im - 1) ? m.p_stat.x[i][j][k] - m.p_stat.x[i+1][j][k] : m.p_stat.x[i][j][k];
+                if (d > 0.0) a += cl * d * 100.0 / m.g * (std::max(0.0, m.c.x[i][j][k]) + std::max(0.0, m.cloud.x[i][j][k])
+                                                        + std::max(0.0, m.ice.x[i][j][k]) + std::max(0.0, m.gr.x[i][j][k]));
+            }
+        }
+    return a / w;
+}
 static void moistBudget(cAtmosphereModel& m, const char* stage, int iter_n)
 {
     if (!MoistBudget::on() || m.m_air_levels.empty() || m.m_q_h2o_fixed_ref <= 0.0) return;
-    static double prev[4], start[4], start_air;
+    static double prev[4], start[4], start_air, start_mm;
     static bool print = false;
     const Array* F[4] = { &m.c, &m.cloud, &m.ice, &m.gr };
     double now[4], air = 0.0;                                           // air: the same without the ground row (bcRadius sets its cloud)
@@ -663,6 +710,7 @@ static void moistBudget(cAtmosphereModel& m, const char* stage, int iter_n)
         if (print) printf("      [moist budget] iter %d, air rows only, post-RK4: %.9f\n", iter_n, air);
         for (int n = 0; n < 4; n++) prev[n] = start[n] = now[n];
         start_air = air;
+        if (print) { start_mm = moistAirMass(m); printf("      [moist budget] iter %d, air rows only, current masses, post-RK4: %.9f mm\n", iter_n, start_mm); }
         return;
     }
     if (print) printf("      [moist budget] %-30s %+13.6f %+13.6f %+13.6f %+13.6f %+13.6f\n", stage, now[0]-prev[0], now[1]-prev[1], now[2]-prev[2],
@@ -673,7 +721,11 @@ static void moistBudget(cAtmosphereModel& m, const char* stage, int iter_n)
                now[1]-start[1], now[2]-start[2], now[3]-start[3], now[0]+now[1]+now[2]+now[3]-start[0]-start[1]-start[2]-start[3],
                now[0]+now[1]+now[2]+now[3]-100.0);
     if (std::string(stage) == "post-moist" && print)
+    {
         printf("      [moist budget] iter %d, air rows only, post-moist: %.9f (change %+.9f)\n", iter_n, air, air - start_air);
+        const double mm = moistAirMass(m);
+        printf("      [moist budget] iter %d, air rows only, current masses, post-moist: %.9f mm (change %+.3e mm, %+.3e %%)\n", iter_n, mm, mm - start_mm, 100.0 * (mm / start_mm - 1.0));
+    }
 }
 static void moistSmooth(cAtmosphereModel& m, const char* name, const Array& field, int iter_n)
 {
