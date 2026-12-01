@@ -934,6 +934,52 @@ What it does not show: 200 it are ~6 s of model time (0.0314 s each) on a prescr
 not a converged climate; c stays 0.3-1.5 % below saturation at levels 1-8 with cloud present (HAD-RK-BASE); the fade still
 dries the top (2e-8 kg/kg at 21.9 km); rain was not looked at here; what remains of the -0.16 % drift (there by it 20) is mostly in level 0.
 
+## `ATM_SAT_KEEP_COLD` -- SaturationAdjustment no longer deletes water in cold air (2026-12-01), default 0 = off
+
+Register rows PERID-DRY-TOP, PERID-FIRST-LAYER, HAD-RK-BASE. This tree only. `SaturationAdjustment.h` deleted water in two places, with no
+counterpart; `=1` stops both:
+
+- **the fade** (`clampAndFade`): c, cloud and ice times alpha(T), 0.047 at 221 K. Not needed as a limit: the supersaturation
+  removal just above it already cuts c to `q_sat` and puts the excess into cloud / ice with its latent heat.
+- **`cold_delete`** (`adjustSaturation`): cloud = ice = 0 below `t_00` = 236.15 K. Ice belongs there; liquid is frozen by the ice
+  scheme (`S_c_frz`, below the same 236.15 K, heat of fusion through RK4). Freezing it here too would count it twice.
+
+`alpha_entry` (`ATM_SAT_NO_ALPHA`), the `cloud_cap` clips and the phase split are unchanged. The same cut-offs in `valueLimitationAtm()`
+and `init_vapour_cloud()` are never called.
+
+**Byte check** (python/keepcold_2026-12-01, 2 it, 4 threads, every writer at 2, against `b9a3d8a`): unset 16 / 16, control `=1` 3 / 16.
+**Measured** (same folder, `cmp.py`; 20 it from scratch, 24 threads, `ATM_SFC_COUPLE=1` at ACCEL 1, `ATM_PROGNOSTIC_T=0`, ~160 s each,
+no NaN; F0 off, F1 `=1`, F2 `=1` + `ATM_SAT_PHASE_AVAIL=1`):
+
+| | F0 | F1 | F2 |
+|---|---|---|---|
+| SaturationAdjustment net at it 20, mm per call | -0.360 | +1e-6 | 0 (1e-15) |
+| of it fade / cold_delete / phase_split | -0.333 / -0.029 / +0.0021 | 0 / 0 / +1e-6 | 0 / 0 / 0 |
+| set-up call, net (before the drift reference) | -0.287 | +0.086 (phase_split, the same in F0) | 0 |
+| H2O at 21.9 km, equator, start / it 20 [kg/kg] | 9.4e-7 / 2e-8 | 2.003e-5 / 2.02e-5 | as F1 |
+| e/p_sat at it 20, equator, 14.6 / 16.2 / 18.0 km | 1.07 / 1.12 / 0.93 | 1.11 / 1.32 / **1.99** | 1.10 / 1.30 / 1.97 |
+| post-RK4 / post-moist drift, it 20 | -0.1620 / -0.1611 % | -0.1620 / -0.1398 % | -0.1620 / -0.1398 % |
+| OLR at it 20 | 137.17 | 136.90 | 137.26 W/m2 |
+
+The top keeps its cold-trap water: 2.003e-5 (equator) and 1.388e-5 (86 deg), against the offline border values 1.81e-5
+(equator) and 1.31e-5 (pole). The ~11 % at the equator is not explained; the fade hid it (9.4e-7 = 0.047 x 2.003e-5).
+Levels 1-8: T the same to 1e-4 K (as written), vapour to 2.5e-4 (relative); no dry latitude; the ground probe is 0. The
+OLR differences (-0.20 / +0.07 %) are below what this family quotes. `phase_split` did NOT grow with the cold cloud kept, so
+`ATM_SAT_PHASE_AVAIL` is not needed for this fix and stays off.
+
+**What it uncovers, not fixed here:**
+
+- **Supersaturation at 13-18 km (equator), 12-16 km (86 deg).** It is there at the start (equator 1.18 / 1.44 / 2.22 at 14.6 / 16.2 /
+  18.0 km). CALCULATED, not tested by a run: one 1-2-1 pass in height over the saturated profile gives the written vapour
+  to 0.7 % at those three levels, and at 86 deg to 1 % at two levels and 5 % at 16.2 km, next to the trap. `damp_wiggles_c` runs right
+  after the adjustment, and q_sat falls 2.5-6 fold per level there (equator). In the loop RK4 drops what the adjustment takes out (HAD-RK-BASE).
+- **The moist block gains ~0.022 % of the water per call** (post-RK4 to post-moist, F1 and F2), which is NOT SaturationAdjustment. In F0
+  its -0.025 % hid it (+0.0009 % net). Cause not found; `damp_wiggles` (1-2-1 in level number, no layer-mass weights) is one candidate.
+  RK4 drops it today. With HAD-RK-BASE fixed, ten calls would be +0.2 % per 20 it if it stayed that size: attribute it before that fix.
+
+What it does not show: 20 it say nothing about the slow rise at 13-18 km, and RK4 still drops this routine's direct changes
+in the loop, so the main effect is on the starting state.
+
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 
 Register row PERID-TRACE-CHEM. `atmosphere/TraceGasAtm.h` (the full derivation is its header comment). WHY: SO2 and
