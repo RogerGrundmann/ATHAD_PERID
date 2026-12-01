@@ -1549,6 +1549,36 @@ All other limits are met (vapour noise, polar cloud and ice noise, water: 6.8e-1
 - The N-S cloud growth in I1 starts from 0.0041 and reaches 0.0101; at it 200 80 % of its sum of squares is in cells of 0.001-0.002 g/kg. Not shown to be settled.
 - NOT a default. The limit mismatch in SaturationAdjustment and the loop that does not settle remain. 200 it are ~2 min of horizontal transport.
 
+## Fixes 2 and 3 for `SaturationAdjustment`, compared offline without smoothing (2026-12-01): neither is enough; nothing in the model
+
+Register rows HAD-RK-BASE, HAD-S-RATES. python/satfix_2026-12-01 (`cells.cpp`, `cells.py`, `compare.py`), figure ATHAD/doc/perid_satfix_draft.png. No model run. The copy of both
+steps (loop + `clampAndFade`'s supersaturation removal; see the spike section) on every cell of I1's slice (k = 87), levels 13-18, rows 1-179: T back to its start before each call,
+p fixed, no smoothing, rain, wind or RK4. Fix 2: `clampAndFade` first gives back the ice the loop took, as ice. Fix 3: the loop uses `clampAndFade`'s limit.
+
+**How far today's version follows I1** (rms over the rows): it 0 -> 50 (25 calls), levels 15-17: error at most 6 % of the model's change in cloud and 3 % in ice; vapour 1 % at levels
+15 and 16, about 20 % at 17. At 10.4 and 11.7 km the cloud error is 23 and 16 %. **After it 50 it misses almost all of the later changes** (except some cloud at 16.2 km), and
+the changes at 18 km: other processes make those. So only levels 15-17 over the first 50 iterations are compared; calls after that are a stability check.
+
+| 25 calls from it 0: 13.1 / 14.6 / 16.2 km | I1 at it 50 | today | fix 2 | fix 3 |
+|---|---|---|---|---|
+| mean ice [0.001 g/kg] | 2.1 / 2.5 / 2.0 | 2.1 / 2.5 / 2.0 | 2.2 / 2.5 / 2.0 | **0.5 / 0.4 / 0.5** (-76 / -86 / -74 %) |
+| N-S zigzag, ice | 0.102 / 0.020 / 0.035 | 0.102 / 0.020 / 0.035 | **0.068** / 0.024 / 0.033 | **0.39 / 0.35 / 0.23** |
+| N-S zigzag, cloud | 0.016 / 0.006 / 0.002 | 0.016 / 0.006 / 0.002 | 0.012 / 0.004 / 0.000 | 0.021 / 0.045 / 0.125 |
+| mean cloud [g/kg] | 0.0814 / 0.0235 / 0.0018 | 0.0813 / 0.0235 / 0.0018 | 0.0812 / 0.0234 / 0.0018 | 0.0745 / 0.0233 / 0.0032 |
+
+From it 50, 25 calls, at 13.1 km: ice zigzag 0.102 with all three (cloud 0.0158 today and fix 2, 0.0095 fix 3); fix 3 ice -20 %, cloud -10 %, vapour +1.2 %.
+
+- **Fix 2** hardly changes the state. It helps at 13.1 km from it 0, but 58 degrees still has no ice beside 59 and 57 (0.0078 / 0 / 0.0079 g/kg); 56 now has ice too. From it 50 nothing
+  improves there. It also removes the small uneven cloud at 33 degrees, 16.2 km.
+- **Fix 3** makes the ice very uneven from it 0 (cells with and without ice alternate, also at the 76 / 77 edge and 28-34 degrees) and takes most of it away.
+- **Settling** (20 passes, 716 cells of levels 14-17, call 1 / call 25): from it 0 today and fix 2 65 / 54, fix 3 0 / 0; from it 50 today 160 / 107, fix 2 160 / 105, fix 3 110 / 56. Fix 3's unsettled
+  cells in call 1 hold at most 2e-6 g/kg of cloud + ice; today's up to 0.049. So "every row settles" (the spike draft, level 15) is true for the cells with more than traces in call 1, not for all
+  cells. From these states 20 against 21 passes changes no cell by more than 1e-4 g/kg (after 25 calls from it 50 two cells with fix 2), unlike W1's 57 N cell; it is state dependent.
+- Today's result still changes after 100 calls from it 0 (9e-4 g/kg between calls 100 and 101, 7e-4 between 100 and 102; which cells is not traced); fix 2 4e-5 and 0, fix 3 0.
+- Water is kept to rounding (4e-16 g/kg per call) and heat to 7e-5 K in all three.
+- Common to both, not fixed by either: the loop splits evaporation and condensation between cloud and ice by TEMPERATURE, whatever the phase limits say. That this is what leaves rows with and
+  without ice side by side is likely, not tested. A different rule (a fix 4) is not designed yet.
+
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 
 Register row PERID-TRACE-CHEM. `atmosphere/TraceGasAtm.h` (the full derivation is its header comment). WHY: SO2 and
