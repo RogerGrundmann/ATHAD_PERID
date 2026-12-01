@@ -246,13 +246,33 @@ private:
         // Each (level, k) is written by the one thread that owns the column and holds its LAST iter_prec pass, i.e. the
         // rates left in S_*. "P_* used" is the flux the rates were built from, read before this pass rewrites it.
         // Printed at calls 1-3 (1 = the set-up call) and every 5th call. Reads only.
+        // ATM_RATE_PROBE_I=<i> (default 1): the first of the 8 levels. ATM_RATE_PROBE_J=<j,j,..> (default (jm-1)/2, the
+        // equator): the rows, one block each. Needed for the melting layer, which is above level 8 and moves with latitude.
         static const bool rate_probe = [](){ const char* e = getenv("ATM_RATE_PROBE"); return e && atoi(e) != 0; }();
         static int rate_calls = 0;
-        constexpr int RP_PRE = 48, RP_N = 59, RP_L = 8;             // rows 48+ are filled after the flux update
-        const int rp_j = (m.jm - 1) / 2;
-        const bool rp_on = rate_probe && m.im > RP_L + 2;
-        std::vector<double> rp_buf(rp_on ? (size_t)RP_N * RP_L * m.km : 0, 0.0);
-        std::vector<char>   rp_set(rp_on ? (size_t)RP_L * m.km : 0, 0);
+        constexpr int RP_PRE = 51, RP_N = 62, RP_L = 8;             // rows RP_PRE+ are filled after the flux update
+        static const int rp_i0 = [](){ const char* e = getenv("ATM_RATE_PROBE_I"); const int v = e ? atoi(e) : 1; return v > 0 ? v : 1; }();
+        static const std::vector<int> rp_rows = [this](){
+            std::vector<int> r;
+            if (const char* e = getenv("ATM_RATE_PROBE_J"))
+                for (const char* c = e; *c; ) {
+                    char* end = nullptr; const long v = strtol(c, &end, 10);
+                    if (end == c) { c++; continue; }
+                    if (v >= 1 && v < m.jm - 1) r.push_back((int)v);
+                    c = end;
+                }
+            if (r.empty()) r.push_back((m.jm - 1) / 2);
+            return r; }();
+        const size_t rp_nr = rp_rows.size();
+        const bool rp_on = rate_probe && m.im > rp_i0 + RP_L + 1;
+        std::vector<double> rp_buf(rp_on ? rp_nr * RP_N * RP_L * m.km : 0, 0.0);
+        std::vector<char>   rp_set(rp_on ? rp_nr * RP_L * m.km : 0, 0);
+        // index of the probed (row, level, k), or -1
+        auto rp_at = [&](int i, int j, int k) -> long {
+            if (!rp_on || i < rp_i0 || i >= rp_i0 + RP_L) return -1;
+            for (size_t n = 0; n < rp_nr; n++)
+                if (rp_rows[n] == j) return (long)((n * RP_L + (size_t)(i - rp_i0)) * m.km + k);
+            return -1; };
 
         // ATM_MELT_LIMIT (DEFAULT 1 since 2026-11-30, =0 restores) -- MELTING IS LIMITED BY SUPPLY AND TAKEN OUT OF THE FLUX (register row HAD-S-RATES).
         // With 0, S_s_melt / S_g_melt have no supply limit, and above 0 C the snow and graupel fluxes pass down unchanged
@@ -620,7 +640,8 @@ private:
                         m.S_g.x[i][j][k] =  S_g_agg + S_g_rim + S_g_dep + S_i_cri + S_r_cri
                                            + S_r_frz - S_g_melt + S_csg;
 
-                        if (rp_on && j == rp_j && i >= 1 && i <= RP_L) {        // ATM_RATE_PROBE
+                        const long rp_o = rp_on ? rp_at(i, j, k) : -1;
+                        if (rp_o >= 0) {                                        // ATM_RATE_PROBE
                             const double v[RP_PRE] = {
                                 t_u, r_h_i, 1e3*c_ijk, 1e3*q_sat, 1e3*cl_i, 1e3*ice_i, Rain*P_rain_0*86400.0,
                                 Snow*P_snow_0*86400.0, Graupel*P_graupel_0*86400.0, P_rain_0*86400.0, P_snow_0*86400.0,
@@ -629,8 +650,9 @@ private:
                                 1e3*S_i_melt, 1e3*S_s_rim, 1e3*S_g_rim, 1e3*S_s_shed, 1e3*S_g_shed, 1e3*S_i_au, 1e3*S_d_au,
                                 1e3*S_s_agg, 1e3*S_g_agg, 1e3*S_i_cri, 1e3*S_r_cri, 1e3*S_r_frz, 1e3*S_s_melt, 1e3*S_g_melt,
                                 1e3*S_csg, 1e3*m.S_v.x[i][j][k], 1e3*m.S_c.x[i][j][k], 1e3*m.S_i.x[i][j][k],
-                                1e3*m.S_r.x[i][j][k], 1e3*m.S_s.x[i][j][k], 1e3*m.S_g.x[i][j][k] };
-                            const size_t o = (size_t)((i - 1) * m.km + k);
+                                1e3*m.S_r.x[i][j][k], 1e3*m.S_s.x[i][j][k], 1e3*m.S_g.x[i][j][k],
+                                1e-3*p_u, 1e3*q_Ice, 1e3*q_sat_t_0 };
+                            const size_t o = (size_t)rp_o;
                             for (int n = 0; n < RP_PRE; n++) rp_buf[o * RP_N + n] = v[n];
                             rp_set[o] = 1;
                         }
@@ -710,12 +732,12 @@ private:
                                 melt_below_s = rho_h * ms;
                                 melt_below_g = rho_h * mg;
                             }
-                            if (rp_on && j == rp_j && i >= 1 && i <= RP_L) { // ATM_RATE_PROBE: the state after this pass
+                            if (rp_o >= 0) {                                 // ATM_RATE_PROBE: the state after this pass
                                 const double w[RP_N - RP_PRE] = { 1e3 * ms, 1e3 * mg, 86400.0 * m.P_rain.x[i][j][k],
                                     86400.0 * m.P_snow.x[i][j][k], 86400.0 * m.P_graupel.x[i][j][k],
                                     86400.0 * melt_below_s, 86400.0 * melt_below_g, 86400.0 * std::max(0.0, want_r - P_max_flux),
                                     1e3 * m.S_r.x[i][j][k], 1e3 * m.S_s.x[i][j][k], 1e3 * m.S_g.x[i][j][k] };
-                                const size_t o = (size_t)((i - 1) * m.km + k);
+                                const size_t o = (size_t)rp_o;
                                 for (int n = RP_PRE; n < RP_N; n++) rp_buf[o * RP_N + n] = w[n - RP_PRE];
                             }
                         } else {
@@ -762,18 +784,21 @@ private:
                     "S_c_c", "S_ev", "S_i_dep", "S_s_dep", "S_g_dep", "S_nuc", "S_c_au", "S_ac", "S_c_frz", "S_i_melt",
                     "S_s_rim", "S_g_rim", "S_s_shed", "S_g_shed", "S_i_au", "S_d_au", "S_s_agg", "S_g_agg", "S_i_cri",
                     "S_r_cri", "S_r_frz", "S_s_melt", "S_g_melt", "S_csg", "SUM S_v", "SUM S_c", "SUM S_i", "SUM S_r",
-                    "SUM S_s", "SUM S_g",
+                    "SUM S_s", "SUM S_g", "p [bar]", "q_sat ice at T [g/kg]", "q_sat at 0 C [g/kg]",
                     "melt snow (applied)", "melt graupel (applied)", "P_rain in, this pass", "P_snow in, this pass",
                     "P_graupel in, this pass", "snow melted [mm/d]", "graupel melted [mm/d]", "rain lost to P_max_flux",
                     "FINAL S_r", "FINAL S_s", "FINAL S_g" };
+                for (size_t r = 0; r < rp_nr; r++) {
+                const size_t base = r * RP_L * m.km;
                 int cnt[RP_L];
                 for (int l = 0; l < RP_L; l++) {
                     cnt[l] = 0;
-                    for (int k = 1; k < m.km - 1; k++) cnt[l] += rp_set[(size_t)(l * m.km + k)];
+                    for (int k = 1; k < m.km - 1; k++) cnt[l] += rp_set[base + (size_t)(l * m.km + k)];
                 }
-                printf("      [rate probe] ice-scheme call %d, equator mean over k, levels 1-%d; S_* in g/(kg s), BEFORE the S_max cap (1 g/(kg s))\n", rate_calls, RP_L);
+                printf("      [rate probe] ice-scheme call %d, j = %d (%s) mean over k, levels %d-%d; S_* in g/(kg s), BEFORE the S_max cap (1 g/(kg s))\n",
+                    rate_calls, rp_rows[r], rp_rows[r] == (m.jm - 1) / 2 ? "equator" : "row", rp_i0, rp_i0 + RP_L - 1);
                 printf("      [rate probe] %-24s", "height [m]");
-                for (int l = 0; l < RP_L; l++) printf(" %11.0f", m.get_layer_height(l + 1));
+                for (int l = 0; l < RP_L; l++) printf(" %11.0f", m.get_layer_height(l + rp_i0));
                 printf("\n      [rate probe] %-24s", "columns counted");
                 for (int l = 0; l < RP_L; l++) printf(" %11d", cnt[l]);
                 printf("\n");
@@ -782,12 +807,13 @@ private:
                     for (int l = 0; l < RP_L; l++) {
                         double a = 0.0;
                         for (int k = 1; k < m.km - 1; k++) {
-                            const size_t o = (size_t)(l * m.km + k);
+                            const size_t o = base + (size_t)(l * m.km + k);
                             if (rp_set[o]) a += rp_buf[o * RP_N + n];
                         }
                         printf(" %11.4e", cnt[l] ? a / cnt[l] : 0.0);
                     }
                     printf("\n");
+                }
                 }
                 fflush(stdout);
             }

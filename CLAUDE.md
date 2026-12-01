@@ -985,6 +985,33 @@ OLR differences (-0.20 / +0.07 %) are below what this family quotes. `phase_spli
 What it does not show: 20 it say nothing about the slow rise at 13-18 km, and RK4 still drops this routine's direct changes
 in the loop, so the main effect is on the starting state.
 
+## The melting layer, measured (2026-12-01): `ATM_RATE_PROBE_I` / `ATM_RATE_PROBE_J`, print-only
+
+Register row HAD-S-RATES. `ATM_RATE_PROBE_I=<i>` (default 1) is the first of the probe's 8 levels, `ATM_RATE_PROBE_J=<j,j,..>` (default
+the equator) its rows; new lines: p, ice saturation at T, saturation at 0 C. Byte check (python/meltlayer_2026-12-01, 2 it, 4
+threads, every writer at 2, against `e78e331`): unset 16 / 16, probe on 16 / 16. `make test` passes. Run R: 20 it, 24 threads, 178 s,
+no NaN, all defaults, `ATM_SFC_COUPLE=1` at ACCEL 1, `ATM_PROGNOSTIC_T=0`; levels 11-18 at 0, 30, 60 and 86 N (`read.py`, `icon.py`).
+
+- **There is no graupel.** Flux 0 at all four rows and all printed calls, 0 in the whole slice k = 87 at it 20, "no graupel
+  fall" at every call; `S_g_dep` = 0 at the probed cells. The graupel factor (negative above 1.96 bar) multiplies zero
+  today. Cloud graupel reaches 1e-5 g/kg. `S_g` > 0 (`S_csg`) in the last cell below 0 C makes no flux: `prod_g` is
+  gated on the temperature of the cell BELOW, which is warm.
+- **Nothing is near the rate cap** (1 g/(kg s)): largest |S| 0.021 in the probed cells, 0.022 in the slice at it 20. The
+  paired caps have nothing to act on in this run.
+- **Snow arrives at its flux cap (259.2 mm/d)** and all of it melts in the first warm level (call 10).
+- **The rates use snow that is not there.** `iter_prec_end` = 2, but the exit test reads the rain at level 23 (~29 km, always 0), so
+  there is ONE pass, and it reads the snow flux that `damp_wiggles` smoothed after the previous call. At call 10 the two warm levels
+  use 194.4 and 64.8 mm/d (3/4 and 1/4 of the cap) where 259.2 and ~0 arrive. In the lower one `S_s_shed` (cloud to rain) is
+  ~85 % of S_r, and `S_s_dep` takes -0.8 to -1.1e-3 g/(kg s) from that snow and sets the sign of S_v. `ATM_PRECIP_PROBE=1` (surface test,
+  default 0) should allow a second pass on unsmoothed fluxes: read from the code, NOT tested.
+- **Against ICON** (release-2024.01, `gscp_graupel.f90`; our printed `S_s_dep` is reproduced from the probed values, to 1 % where it
+  is nearly zero): the driver q_v - q_sat(0 C) is POSITIVE in all 8 warm cells with snow, so ICON turns +4.1 to +6.9e-4 g/(kg s)
+  (same snow) of vapour into rain, where this code has -1.1e-3 to +5e-6, negative in 7 of the 8. With only the
+  constant corrected (2.41897 -> 0.241897) it would be -1.5e-4 to +8e-7: the driver matters as much as the constant. ICON's term
+  is 2-3 % of S_r in the upper warm level, 6-7 % in the lower.
+
+Not shown: other longitudes at those levels, a longer run, or what any correction does. Rain stays at its flux cap.
+
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 
 Register row PERID-TRACE-CHEM. `atmosphere/TraceGasAtm.h` (the full derivation is its header comment). WHY: SO2 and
