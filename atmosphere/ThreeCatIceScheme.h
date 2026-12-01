@@ -651,7 +651,9 @@ private:
 
                         // --- Sinks and sources ---
                         double S_c_c_ijk = m.S_c_c.x[i][j][k];
+                        const double S_c_c_out = S_c_c_ijk;             // ATM_RATE_PROBE prints the adjustment's own rate
 
+                        if(cAtmosphereModel::rkMoistBase()) S_c_c_ijk = 0.0;   // (3): RK4's saved copy already holds it
                         m.S_v.x[i][j][k] = -S_c_c_ijk + S_ev - S_i_dep - S_s_dep - S_g_dep - S_nuc;
                         m.S_c.x[i][j][k] =  S_c_c_ijk - S_c_au - S_ac - S_c_frz + S_i_melt
                                            - S_s_rim - S_g_rim - S_s_shed - S_g_shed;
@@ -684,7 +686,7 @@ private:
                             const double v[RP_PRE] = {
                                 t_u, r_h_i, 1e3*c_ijk, 1e3*q_sat, 1e3*cl_i, 1e3*ice_i, Rain*P_rain_0*86400.0,
                                 Snow*P_snow_0*86400.0, Graupel*P_graupel_0*86400.0, P_rain_0*86400.0, P_snow_0*86400.0,
-                                P_graupel_0*86400.0, Rain, Snow, Graupel, r_q_r, r_q_s, r_q_g, 1e3*S_c_c_ijk, 1e3*S_ev,
+                                P_graupel_0*86400.0, Rain, Snow, Graupel, r_q_r, r_q_s, r_q_g, 1e3*S_c_c_out, 1e3*S_ev,
                                 1e3*S_i_dep, 1e3*S_s_dep, 1e3*S_g_dep, 1e3*S_nuc, 1e3*S_c_au, 1e3*S_ac, 1e3*S_c_frz,
                                 1e3*S_i_melt, 1e3*S_s_rim, 1e3*S_g_rim, 1e3*S_s_shed, 1e3*S_g_shed, 1e3*S_i_au, 1e3*S_d_au,
                                 1e3*S_s_agg, 1e3*S_g_agg, 1e3*S_i_cri, 1e3*S_r_cri, 1e3*S_r_frz, 1e3*S_s_melt, 1e3*S_g_melt,

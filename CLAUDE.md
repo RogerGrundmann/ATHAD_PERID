@@ -1234,10 +1234,10 @@ drift at it 20 is -0.162 (0) / +0.326 (B) / -0.040 % (C), and the total cloud of
 1.1 g/kg in the ground layer's air (0.77 bar) amounts to, about 0.6 % (equator value, estimate). So the drifts of the three arms do not
 compare their smoothing, and a drift limit in step 4 should count the air rows only. Not changed; noted under HAD-SURF-BC.
 
-## C with `ATM_SAT_PHASE_AVAIL=1`, and why the RK4 fix must also handle the radiation (2026-12-01), NO CODE CHANGED
+## C with `ATM_SAT_PHASE_AVAIL=1`, and why the RK4 fix must also handle the radiation (2026-12-01; the fix is in the next section)
 
 Register row HAD-RK-BASE. Run MP = MC + `ATM_SAT_PHASE_AVAIL=1` (python/moistsmooth_2026-12-01, the program of `80d6fb7`, 20 it, 24 threads, 148 s, no NaN;
-`cmp_MP.py`). Figure and proposal: ATHAD/doc/perid_rk4_draft.png (`perid_rk4_draft.py`); the fix is NOT written.
+`cmp_MP.py`). Figure and proposal: ATHAD/doc/perid_rk4_draft.png (`perid_rk4_draft.py`); written since, next section.
 
 | it 20 | C (MC) | C + PHASE_AVAIL (MP) |
 |---|---|---|
@@ -1273,6 +1273,48 @@ on the eddy viscosity is 1000 m2/s. **But the physical mixing may be too weak:**
 viscosity is 0 at 13.1 and 16.2 km (M0; the log labels the non-dimensional `nue` m2/s, so its values are not used here), and the radial
 metric mis-scales vertical transport (HAD-METRIC). If noise grows with C, filter it selectively and conservatively instead of going back
 to 1-2-1: for vapour a flux on vapour / q_sat, which leaves a saturated column alone; for cloud and ice a higher-order filter. An idea only, not written.
+
+## `ATM_RK_MOIST_BASE` -- RK4 starts from what the moist step made (2026-12-01), default 0 = off
+
+Register row HAD-RK-BASE; the design the user agreed to (ATHAD/doc/perid_rk4_draft.png; results: perid_rk4_results.png). `=1`:
+1. before SaturationAdjustment the air's t (rows 1 .. im-1) goes back to the saved copy `tn`, without the radiation's change; only with
+   `ATM_PROGNOSTIC_T=0`. The ground row is not touched;
+2. after `densities()` and BEFORE `waterVapourEvaporation()`, t, c, cloud, ice and gr of rows 1 .. im-2 go into RK4's saved copies. RK4 still
+   drops the evaporation's air part (the user's choice for now); co2, so2, nh3 and the wind are not copied;
+3. `S_c_c` is left out of S_v and S_c (`ThreeCatIceScheme.h`), the only place where it acts; it is still written and printed.
+1 and 2 only in iterations with a moist step. `densities()` still drops the latent heat (HAD-PROG-T). `ATM_MOIST_BUDGET` now also prints the
+total of the air rows (without the ground row, whose cloud `bcRadius()` sets).
+
+**Checks** (python/rkbase_2026-12-01, `run.sh`, `fix.py`). 2 it, 4 threads, every writer at 2, against `80d6fb7` (`732b90f` is notes only): unset 16 / 16,
+unset with all probes 16 / 16; with C + `ATM_SAT_PHASE_AVAIL=1`, 1 against 0: 4 / 16. `make test` passes. Function check, equator, levels 11-18, on / off:
+T at the moist step - T saved after RK4 0 / 1.75 K; largest change of c, cloud and ice from `densities()` to after RK4 9e-5 / 0.175 g/kg (T on: 8e-4 K);
+|S_c - its terms without S_c_c| 5e-8 / 2.5e-4 g/(kg s); the rates add up to 0 in the 4 warm cells (1e-16).
+
+**20 it, 24 threads, R0 (0) / R1 (1)**, 153 / 175 s, no NaN; C + `ATM_SAT_PHASE_AVAIL=1`, `ATM_RATE_SCALE` off (`cmp.py`; at it 20 unless noted):
+
+| | R0 | R1 |
+|---|---|---|
+| vapour change in SaturationAdjustment, % of the water per call: it 2 / 20 | -0.817 / -0.817 | +0.0080 / -0.0024 |
+| vapour / q_sat after `densities()`, equator, levels 11-18 | 0.804-0.973 | 0.988-1.000 |
+| e/p_sat, all latitudes of the slice: levels 1-12 / 13-18 | 0.964-1.000 / 0.566-0.958 | 0.998-1.002 / 0.574-1.015 |
+| ice, equator, 13.1 / 14.6 / 16.2 / 18.0 km [g/kg] | 0.0066 / 0.0000 / 0.0176 / 0.0044 | 0.0000 / 0.0019 / 0.0040 / 0.0000 |
+| zigzag rms, levels 2-18: vapour / cloud / ice (start 0.0552 / 0.0287 / 0.3175) | 0.056 / 0.230 / 0.554 | 0.055 / 0.074 / 0.323 |
+| T after RK4, levels 11-18, it 20 - it 2 | +0.002 .. +0.014 K | 0.0000 .. +0.0001 K |
+| cut off at the cap, rain, last call; snow and falling graupel 0 in both | 46 049 | 38 769 mm/d |
+| largest probed rate [g/(kg s)], cap 1 | 0.0237 | 0.0064 |
+| RK4's zero floors, ice, sum | 1.3e-7 | 0 mm |
+| air-row water, post-RK4, it 2 -> it 20 | -0.0004 % | **-0.0221 %** |
+| OLR (printed values) / dry latitudes | 138.36-138.37 / 0 | 138.35-138.37 W/m2 / 0 |
+
+- **The repeated condensation is gone, and with it the ice gap at 14.6 km and the subsaturation with cloud.** The knob's three parts were
+  not separated. In R1 cloud and ice stay near the start (in the copy today, R0's RK4 state, they do too).
+- **The meridional smoothing's error is now kept.** The moist block changes the air water by -0.0024 % per call, R0's too, where RK4 dropped it:
+  no cos-lat weights. Steady, it would be about -0.6 % in 500 it (250 calls; estimate). RK4 and all the rest between two moist blocks: -0.00004 %.
+- **Small and open:** the condensation at each call goes +0.0080, +0.0006, -0.0006 ... -0.0024 % and still rises slowly at it 20 (cause not traced);
+  at 18.0 km, where there is no cloud, vapour / q_sat falls 0.9968 -> 0.9940 (it 2 -> 20, after `densities()`); cloud's zigzag measure is 2.6 x the start's
+  (it also counts sharp edges), vapour's and ice's are not larger than 2 % above it. 20 it do not show slow noise.
+
+Not shown: a climate, longer runs, the fix with smoothing 0 or B, or with `ATM_RATE_SCALE=1`, or `ATM_PROGNOSTIC_T=1`.
 
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 

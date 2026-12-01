@@ -646,18 +646,23 @@ struct MoistBudget {
 static void moistBudget(cAtmosphereModel& m, const char* stage, int iter_n)
 {
     if (!MoistBudget::on() || m.m_air_levels.empty() || m.m_q_h2o_fixed_ref <= 0.0) return;
-    static double prev[4], start[4];
+    static double prev[4], start[4], start_air;
     static bool print = false;
     const Array* F[4] = { &m.c, &m.cloud, &m.ice, &m.gr };
-    double now[4];
-    for (int n = 0; n < 4; n++) now[n] = MoistBudget::sum(MoistBudget::levels(m, *F[n]));
+    double now[4], air = 0.0;                                           // air: the same without the ground row (bcRadius sets its cloud)
+    for (int n = 0; n < 4; n++) {
+        const std::vector<double> L = MoistBudget::levels(m, *F[n]);
+        now[n] = MoistBudget::sum(L); air += now[n] - L[0];
+    }
     if (std::string(stage) == "post-RK4") {
         print = iter_n <= 4 || iter_n % m.diagnosticStride() == 0;
         if (print) printf("      [moist budget] iter %d, change of the total water per part, %% of the reference water (frozen weights)\n"
                           "      [moist budget] %-30s %13s %13s %13s %13s %13s\n"
                           "      [moist budget] %-30s %13.6f %13.6f %13.6f %13.6f %13.6f  (drift %+.6f)\n", iter_n, "part", "c", "cloud", "ice", "gr", "sum",
                           "post-RK4 (the level itself)", now[0], now[1], now[2], now[3], now[0]+now[1]+now[2]+now[3], now[0]+now[1]+now[2]+now[3]-100.0);
+        if (print) printf("      [moist budget] iter %d, air rows only, post-RK4: %.9f\n", iter_n, air);
         for (int n = 0; n < 4; n++) prev[n] = start[n] = now[n];
+        start_air = air;
         return;
     }
     if (print) printf("      [moist budget] %-30s %+13.6f %+13.6f %+13.6f %+13.6f %+13.6f\n", stage, now[0]-prev[0], now[1]-prev[1], now[2]-prev[2],
@@ -667,6 +672,8 @@ static void moistBudget(cAtmosphereModel& m, const char* stage, int iter_n)
         printf("      [moist budget] %-30s %+13.6f %+13.6f %+13.6f %+13.6f %+13.6f  (drift %+.6f)\n", "TOTAL post-RK4 -> post-moist", now[0]-start[0],
                now[1]-start[1], now[2]-start[2], now[3]-start[3], now[0]+now[1]+now[2]+now[3]-start[0]-start[1]-start[2]-start[3],
                now[0]+now[1]+now[2]+now[3]-100.0);
+    if (std::string(stage) == "post-moist" && print)
+        printf("      [moist budget] iter %d, air rows only, post-moist: %.9f (change %+.9f)\n", iter_n, air, air - start_air);
 }
 static void moistSmooth(cAtmosphereModel& m, const char* name, const Array& field, int iter_n)
 {
@@ -2054,6 +2061,13 @@ cout << endl << endl << endl << "      AGCM: run_3D_loop atm ...................
                 ThermoAtm(*this).waterBudget(iter_n % diagnosticStride() == 0, "post-RK4");
                 moistBudget(*this, "post-RK4", iter_n);
 
+                if (rkMoistBase() && !ThermoAtm::prognosticT()) {       // ATM_RK_MOIST_BASE (1): t without the radiation's change
+                    #pragma omp parallel for collapse(2) schedule(static)
+                    for (int j = 0; j < jm; j++)
+                        for (int k = 0; k < km; k++)
+                            for (int i = i_topography[j][k] + 1; i < im; i++) t.x[i][j][k] = tn.x[i][j][k];
+                }
+
                 iceCensusFn(*this, "A0 entering moist block, pre SaturationAdjustment");
                 cloudProbe(*this, "before SaturationAdjustment", iter_n, nm);
                 SaturationAdjustment(*this).run();                      // based on the initial distribution, recomputation of the cloud water and cloud ice formation in case of saturated water vapour detected
@@ -2463,6 +2477,18 @@ cout << endl << endl << endl << "      AGCM: run_3D_loop atm ...................
             ThermoAtm(*this).densities(false, true);
             groundProbe(*this, "densities", iter_n, nm);
             TraceGas::mark(*this, 2);                                   // ATM_TRACE_BUDGET: (conv. adjustment +) densities
+            if (rkMoistBase() && (moist_phys_start_iter <= 0 || total_iter_count > moist_phys_start_iter)) {
+                #pragma omp parallel for collapse(2) schedule(static)   // ATM_RK_MOIST_BASE (2): RK4 starts from this state
+                for (int j = 0; j < jm; j++)
+                    for (int k = 0; k < km; k++)
+                        for (int i = i_topography[j][k] + 1; i < im - 1; i++) {
+                            tn.x[i][j][k]     = t.x[i][j][k];
+                            cn.x[i][j][k]     = c.x[i][j][k];
+                            cloudn.x[i][j][k] = cloud.x[i][j][k];
+                            icen.x[i][j][k]   = ice.x[i][j][k];
+                            grn.x[i][j][k]    = gr.x[i][j][k];
+                        }
+            }
             ThermoAtm(*this).forces();
             ThermoAtm(*this).standAtm_DewPoint_HumidRel();              // International Standard Atmosphere temperature profile, dew point temperature, relative humidity profile
             static const bool water_probe = [](){ const char* e = getenv("ATM_WATER_PROBE"); return e && atoi(e) != 0; }();
