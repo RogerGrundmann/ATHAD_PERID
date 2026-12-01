@@ -1511,6 +1511,44 @@ it 50, gives 0.00119 g/kg at 86 N, 14.6 km at it 200 (W1 0.00130) and 0.00088 at
 gives back the ice the loop took as ice 0.0714; (3) the loop uses `clampAndFade`'s limit 0.0639 (about 0.01 g/kg less cloud and less ice, from it 50 vapour +1 to +2 %;
 all rows settle). Also tried: `clampAndFade` with the loop's limit, which removed most of the cloud (from it 50: 0.108 -> 0.038 at 58 N). No rain, wind or RK4 in these.
 
+## `ATM_ICE_NO_MERID=1` -- no meridional smoothing of the ICE in `ATM_MOIST_SMOOTH` = 1, 2 (2026-12-01), default 0 = off (fix 1 of the spike)
+
+Register rows HAD-RK-BASE, HAD-S-RATES. `dampMoist()`: skips only the meridional pass of ice (set-up call included); the zonal pass is unchanged; no effect in mode 0. With
+`ATM_C_NO_MERID` and `ATM_CLOUD_NO_MERID` no meridional moisture pass is left. python/noimerid_2026-12-01 (`run.sh`, `gate.py` with its checksum, `passes.py`, `cmp.py`,
+`where.py`, `vert.py`), figure ATHAD/doc/perid_noimerid_results.png.
+
+**Byte check** (2 it, 4 threads, every writer at 2, against `43f61e3`'s source): defaults, the knob in mode 0 and W1's settings without it 16 / 16 each; with it 4 / 16 and
+no meridional pass at all. `make test` passes. **I1 = W1 + the knob**, 200 it, 24 threads, 1296 s, exit 0, no NaN. Limits fixed before the code (V1's, W1's and the offline
+numbers known), not changed; `gate.py` tried on W1 first rejected it.
+
+| (slice k = 87; poles = 8 rows at each) | W1 | I1 | limit (I1) |
+|---|---|---|---|
+| cloud at 58 N and S, 13.1 km, it 50 -> 200 [g/kg] | +0.0341 | +0.0006 = **1.8 %** | 10 % of W1's: met |
+| same, value at 200 (offline 0.073) | 0.1420 | 0.0721 | 0.09: met |
+| ice at 86 N, 14.6 km, it 50 -> 200 [g/kg] | +0.00129 | +0.00010 = **7.5 %** | 10 % of W1's: met |
+| snow into 86 N, 9.2 km, ice-scheme call 25 -> 100 [mm/d] | 44.1 -> 62.6 | 44.5 -> 47.6 (+6.9 %) | +10 %: met |
+| \|S_r\| at 87 S, 9.2 km, it 50 -> 200 [g/(kg s)] | 0.00423 -> 0.00576 | 0.00427 -> 0.00455 (+6.6 %) | +10 %: met |
+| largest \|S_r\|, poles; graupel | 0.0056 -> 0.0058; none | 0.0056 -> 0.0056; none | +10 %; 0: met |
+| **meridional zigzag, ice, rest, it 50 / 100 / 150 / 200** | at most 0.0012 | 0.0493 / 0.0511 / **0.0530** / 0.0503 | 0.05: **NOT MET**; +20 %: met |
+| **meridional zigzag, cloud, rest, it 50 / 100 / 150 / 200** | 0.0185 -> 0.0262 | 0.0041 / 0.0063 / 0.0101 / 0.0091 | 0.02: met; +20 % (it is +119 %): **NOT MET** |
+| **vertical zigzag, cloud, rest, it 200** | 0.0810 | **0.0811** | V1 (0.0671) + 20 %: **NOT MET** |
+| **vertical zigzag, ice, rest, it 200** | 0.2211 | **0.2672** (+20.8 %; it 50: 0.2816) | W1 + 20 %: **NOT MET**; growth +20 %: met |
+| vertical zigzag, ice, poles, it 50 -> 200 | 0.373 -> 0.475 | 0.375 -> 0.371 | +20 %: met |
+| largest cloud-column change [mm] | +0.46, the equator | +0.465, the equator | 1: met |
+
+All other limits are met (vapour noise, polar cloud and ice noise, water: 6.8e-12 % per moist step, air rows -0.0041 %). OLR last 138.34, 18 km 0.998, as W1.
+
+- **Confirmed by the model:** the ice pass supplied the spike and the polar ice at 14.6 km. Snow and S_r at the poles nearly stop rising with it: consistent with ice -> snow -> rain rate,
+  but the steps are not tested separately. The snow still rises slowly (+6.9 %).
+- **The ice noise** is largest at level 15 beside 58 degrees: 0.0082 / **0.0000** / 0.0081 g/kg at 59 / 58 / 57 (the same from it 50 on; no ice from 56 on). Also 33-34 degrees at
+  16.2 km. This is the pattern of the offline run without the ice pass. Consistent with the two results of `adjustSaturation`; not tested in the model with fix 2 or 3.
+  There is also an ice edge at 14.6 km, 76 / 77 N (0.0067 / 0.0001 g/kg), which the smoothing had spread poleward.
+- **CORRECTION: the spike did not cause all of W1's missed vertical cloud limit.** It is 0.0811 in I1 without the spike. In W1 the columns at 55-61 degrees hold 31 % of the sum of squares,
+  in I1 1 %; in I1 95 % is at 16.2 km (64 % at 28-36 degrees), where cloud thins through the 0.001 g/kg cutoff of the measure; 65 % is in 15 cells of 0.001-0.002 g/kg. Without those thin cells
+  (cutoff chosen AFTER the result): V1 0.0483, W1 0.0665, I1 0.0484. The limit stays NOT MET. What makes the uneven thin cloud at 16.2 km, 32-34 degrees (0.0007, 0.0012, 0.0005) is not traced.
+- The N-S cloud growth in I1 starts from 0.0041 and reaches 0.0101; at it 200 80 % of its sum of squares is in cells of 0.001-0.002 g/kg. Not shown to be settled.
+- NOT a default. The limit mismatch in SaturationAdjustment and the loop that does not settle remain. 200 it are ~2 min of horizontal transport.
+
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 
 Register row PERID-TRACE-CHEM. `atmosphere/TraceGasAtm.h` (the full derivation is its header comment). WHY: SO2 and
