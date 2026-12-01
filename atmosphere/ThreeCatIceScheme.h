@@ -179,6 +179,7 @@ private:
     double global_max_rain = 0.0;
     double global_max_snow = 0.0;
     double global_max_graupel = 0.0;
+    double cap_lost[3] = {0.0, 0.0, 0.0}, surf_flux[3] = {0.0, 0.0, 0.0};   // rain, snow, graupel [mm/d], see printReport()
     int i_rain = 0, j_rain = 0, k_rain = 0;
     int i_snow = 0, j_snow = 0, k_snow = 0;
     int i_graupel = 0, j_graupel = 0, k_graupel = 0;
@@ -305,11 +306,15 @@ private:
 
         // Thread-local accumulators for the OMP reduction
         double local_max_rain = 0.0, local_max_snow = 0.0, local_max_graupel = 0.0;
+        // Print-only (register row HAD-S-RATES): what P_max_flux discards, kg/(m2 s), cos-lat weighted over the columns
+        double lost_r = 0.0, lost_s = 0.0, lost_g = 0.0, surf_r = 0.0, surf_s = 0.0, surf_g = 0.0, w_col = 0.0;
 
         #pragma omp parallel for collapse(2) schedule(static) \
-            reduction(max:local_max_rain, local_max_snow, local_max_graupel)
+            reduction(max:local_max_rain, local_max_snow, local_max_graupel) \
+            reduction(+:lost_r, lost_s, lost_g, surf_r, surf_s, surf_g, w_col)
         for(int j = 1; j < m.jm - 1; j++){
             for(int k = 1; k < m.km - 1; k++){
+                double col_r = 0.0, col_s = 0.0, col_g = 0.0;           // flux cut off at P_max_flux in the LAST pass
 
                 m.P_rain.x[precipProbeLevel(m)][j][k] = 0.0;
 
@@ -322,6 +327,7 @@ private:
                     m.P_graupel.x[m.im-1][j][k] = 0.0;
 
                     double melt_below_s = 0.0, melt_below_g = 0.0;      // ATM_MELT_LIMIT: flux melted in the cell above
+                    col_r = col_s = col_g = 0.0;
 
                     for(int i = m.im - 2; i >= 0; i--){
                         const double melt_out_s = melt_below_s, melt_out_g = melt_below_g;
@@ -754,6 +760,9 @@ private:
                                 m.P_snow.x[i+1][j][k]    + prod_s - melt_out_s));
                             m.P_graupel.x[i][j][k] = std::min(P_max_flux, std::max(0.0,
                                 m.P_graupel.x[i+1][j][k] + prod_g - melt_out_g));
+                            col_r += std::max(0.0, want_r - P_max_flux);
+                            col_s += std::max(0.0, m.P_snow.x[i+1][j][k]    + prod_s - melt_out_s - P_max_flux);
+                            col_g += std::max(0.0, m.P_graupel.x[i+1][j][k] + prod_g - melt_out_g - P_max_flux);
                             double ms = S_s_melt, mg = S_g_melt, ds = S_s_dep;
                             if (melt_limit && t_u >= m.t_0) {                // ATM_MELT_LIMIT
                                 const double rho_h = r_h_i * step_table[std::max(i - 1, 0)];
@@ -813,6 +822,12 @@ private:
                     if(P_rain_diff <= 1.0e-3) break;
 
                 } // end iter_prec
+                {
+                    const double w = std::cos((j / (double)(m.jm - 1) - 0.5) * M_PI);
+                    w_col  += w;
+                    lost_r += w * col_r; lost_s += w * col_s; lost_g += w * col_g;
+                    surf_r += w * m.P_rain.x[0][j][k]; surf_s += w * m.P_snow.x[0][j][k]; surf_g += w * m.P_graupel.x[0][j][k];
+                }
             } // end k
         } // end j
 
@@ -861,6 +876,11 @@ private:
             }
         }
 
+        if (w_col > 0.0) {
+            const double f = conv_mmd / w_col;
+            cap_lost[0]  = f * lost_r; cap_lost[1]  = f * lost_s; cap_lost[2]  = f * lost_g;
+            surf_flux[0] = f * surf_r; surf_flux[1] = f * surf_s; surf_flux[2] = f * surf_g;
+        }
         global_max_rain    = local_max_rain;
         global_max_snow    = local_max_snow;
         global_max_graupel = local_max_graupel;
@@ -910,6 +930,11 @@ private:
     void printReport() const {
         using namespace std;
         using namespace ThreeCatIce;
+
+        // The flux that P_max_flux cuts off, summed over the levels, is in no precipitation field: it is lost to the budget.
+        if(precip_bands_fix)
+            printf("      [precip cap] cut off at P_max_flux, cos-lat mean, last pass [mm/d]: rain %.1f  snow %.1f  graupel %.1f  |  at the surface: rain %.1f  snow %.1f  graupel %.1f\n",
+                   cap_lost[0], cap_lost[1], cap_lost[2], surf_flux[0], surf_flux[1], surf_flux[2]);
 
         if(!rain)
             cout << endl << "      no rain fall in ThreeCategoryIceScheme found" << endl << endl;

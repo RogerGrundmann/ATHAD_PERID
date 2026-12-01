@@ -1080,7 +1080,7 @@ water by 5.9e-4 g/kg (level 2, far from the snow; not attributed, no noise floor
 Not shown: that ICON's fits hold at these pressures or in CO2, natural cases of the two forced branches, a longer run. RK4 still
 scales heat and water differently (the next part of step 2).
 
-## Heat and water scaling of the ice-scheme rates: units worked out, NO CODE CHANGED (2026-12-01)
+## Heat and water scaling of the ice-scheme rates: the units (2026-12-01; the code is in the next section)
 
 Register rows HAD-S-RATES (step 2, last part) and HAD-TIME. python/scaling_2026-12-01/scaling.py, no run: code reading + the equator
 column of iconsnow_2026-12-01/I1 (k = 87, it 20). With one time unit T, a rate S [1/s] belongs in RK4 as
@@ -1114,6 +1114,48 @@ P_max_flux, 259.2 mm/d: the cap discards the rest. Today RK4 hardly removes that
 ~99.6 % would be in no printed precipitation. (2) HAD-RK-BASE: RK4 drops the condensation that refills the cloud and
 gets it only through S_c_c, so the drain could be too fast until step 3. Not changed by the scaling: lv is 2.52e6 at all T
 (the model's own L(T) is 8-10 % lower at 0.5-4 km), ls is constant, cp is the constant 947.9.
+
+## `ATM_RATE_SCALE` -- the ice-scheme rates in RK4's own time unit (2026-12-01), default 0 = off; the precip-cap line
+
+Register rows HAD-S-RATES, HAD-RK-BASE. The units are in the section above. `=1` (`RHS_Atm_Turb.cpp`): water T S, temperature T L S / (cp_l t_0)
+with T = `metricShellLength()`/u_0 = 15000 s (the user's choice, 2026-12-01). lv, ls and cp_l stay constant; `coeff_MC_*` and
+`ATM_SFC_COUPLE` keep L_atm/u_0. **It stays off until step 3 (HAD-RK-BASE) is tested, and step 3 is compared with it off and on.**
+
+Print-only, added with it:
+- **`[precip cap]`, always printed**, one line per ice-scheme call: the rain, snow and graupel cut off at `P_max_flux` (last pass, summed
+  over the levels, cos-lat mean, mm/d) and what reaches the surface. The user's choice: keep the cap, count what it discards.
+- **`ATM_RK_CLIP_DIAG=1`**: the water RK4's final update creates by setting negative c, cloud, ice and gr to zero.
+- **`ATM_CLOUD_PROBE_I=<i>`**: the first of the cloud probe's 8 levels; the probe prints more digits.
+
+**Checks** (python/scaling_2026-12-01, `run.sh`, `run2.sh`). 2 it, 4 threads, every writer at 2, against `e4f6679`: unset 16 / 16, unset with all
+probes on 16 / 16, control `=1` 7 / 16. `make test` passes. First RK4 step, `=1` minus 0 (same state, same rates; equator, levels
+11-18, `step1.py`): the actual changes of T, vapour, cloud and ice against the formulas, 26 comparisons, worst error 0.019 %. No snow
+melts at that call, so the heat of melting, graupel as a variable and other rows are not covered. (`run.sh` stopped
+after stage 1 because `step1.py` exited with a numpy bool; `run2.sh` repeats its checks and runs stage 2.)
+
+**20 it, 24 threads, S0 (off) / S1 (on)**, 170 / 160 s, no NaN (`cmp.py`, `closure.py`):
+
+| | S0 | S1 |
+|---|---|---|
+| cloud after RK4 at it 20, equator, 8.1-10.4 km | 0.98 / 0.71 / 0.47 g/kg | 3.9 % less |
+| same, 11.7 / 13.1 / 14.6 km | 0.272 / 0.138 / 0.063 | 0.044 / 0.002 / 0.000 |
+| T after RK4 at it 20, equator, 11.7 / 13.1 / 14.6 km | | +0.025 / +0.050 / +0.024 K |
+| frozen-weight water, post-RK4, it 10 / it 20 | -0.1618 / -0.1620 % | -0.3979 / -0.6519 % |
+| cut off at the cap, last call: rain / snow (surface 259.2) | 50 919 / 1 698 mm/d | 46 125 / 872 mm/d |
+| water created by RK4's zero floors, sum of 20 it: cloud / ice | 2e-18 / 8e-8 mm | 3.5e-4 / 0.030 mm |
+| largest probed rate (cap 1 g/(kg s)) | 0.0274 | 0.0267 |
+| cloud graupel, slice maximum | 1e-5 g/kg | 3.3e-3 (graupel flux still 0) |
+| OLR | 136.90 | 136.94 W/m2 (+0.03 %, not quotable) |
+
+- **The cloud at 11.7-14.6 km is nearly or completely gone after 20 it (12 s).** RK4 drops SaturationAdjustment's condensation, which
+  would refill it (HAD-RK-BASE), so this is not evidence of the right drain rate. Nor is it evidence against the scaling.
+- **The zero floors create ice**, 2.5e-3 mm per iteration at it 20 and still rising (1.2 million cells): small against the 1473 mm of
+  water, about 6 % of the ~0.5 mm of ice (equator) in 20 it. Likely, not tested: the sinks are computed from the moist block's ice, RK4
+  takes them from its own saved ice. Look at it again in step 3.
+- **The water lost matches the precipitation made to 10 %, not better:** (S1 - S0) loss 3.48 mm after 9 RK steps and 7.22 mm after
+  19, precipitation made (cap line, cut off + surface) 3.16 and 6.56 mm: 1.10 both times. One candidate, not tested: the flux loop multiplies the
+  rates of level i+1 by the thickness of level i, ~8 % thinner.
+- The graupel variable grows but has no flux, so the graupel factor still multiplies zero.
 
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 

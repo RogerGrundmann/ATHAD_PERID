@@ -495,12 +495,14 @@ static void iceCensusFn(cAtmosphereModel& m, const char* where)
 // cloud water and ice at levels 1-8, and sums per stage the change since the previous stage. The chain is continuous, so
 // the stage sums add up to each level's total change since the first call. Also kept: the state AFTER each stage in the
 // printing iteration, with the mean of c / q_sat(T, p) there, i.e. the saturation THAT stage leaves behind. Printed at
-// iterations 1-3, at the diagnostic stride and at the last iteration. Reads only.
+// iterations 1-3, at the diagnostic stride and at the last iteration. ATM_CLOUD_PROBE_I=<i> (default 1): the first of the
+// 8 levels. Reads only.
 static void cloudProbe(cAtmosphereModel& m, const char* stage, int iter_n, int nm)
 {
     static const bool on = [](){ const char* e = getenv("ATM_CLOUD_PROBE"); return e && atoi(e) != 0; }();
     if (!on) return;
-    const int L0 = 1, NL = 8, NF = 4;                                   // fields: T [K], c, cloud, ice [g/kg]
+    static const int L0 = [](){ const char* e = getenv("ATM_CLOUD_PROBE_I"); const int v = e ? atoi(e) : 1; return v > 0 ? v : 1; }();
+    const int NL = 8, NF = 4;                                           // fields: T [K], c, cloud, ice [g/kg]
     struct Acc { double d[8][4] = {}; double st[8][5] = {}; long calls = 0; };
     static double prev[8][4];
     static bool have_prev = false;
@@ -535,15 +537,15 @@ static void cloudProbe(cAtmosphereModel& m, const char* stage, int iter_n, int n
             double tot[4] = {};
             printf("      [cloud probe] iter %d level %d (%.0f m), equator mean: change per stage summed since the first call | state after the stage\n",
                    iter_n, L0 + l, m.get_layer_height(L0 + l));
-            printf("      [cloud probe] %-42s %10s %10s %10s %10s | %8s %8s %8s %8s %7s %6s\n", "stage", "dT [K]", "dc [g/kg]",
+            printf("      [cloud probe] %-42s %13s %13s %13s %13s | %11s %11s %11s %11s %8s %6s\n", "stage", "dT [K]", "dc [g/kg]",
                    "dcloud", "dice", "T [K]", "c", "cloud", "ice", "c/qsat", "calls");
             for (const std::string& kk : order) {
                 const Acc& b = acc[kk];
                 for (int f = 0; f < NF; f++) tot[f] += b.d[l][f];
-                printf("      [cloud probe] %-42s %10.4f %10.4f %10.4f %10.4f | %8.2f %8.4f %8.4f %8.4f %7.4f %6ld\n", kk.c_str(),
+                printf("      [cloud probe] %-42s %13.9f %13.9f %13.9f %13.9f | %11.6f %11.8f %11.8f %11.8f %8.5f %6ld\n", kk.c_str(),
                        b.d[l][0], b.d[l][1], b.d[l][2], b.d[l][3], b.st[l][0], b.st[l][1], b.st[l][2], b.st[l][3], b.st[l][4], b.calls);
             }
-            printf("      [cloud probe] %-42s %10.4f %10.4f %10.4f %10.4f |\n", "TOTAL", tot[0], tot[1], tot[2], tot[3]);
+            printf("      [cloud probe] %-42s %13.9f %13.9f %13.9f %13.9f |\n", "TOTAL", tot[0], tot[1], tot[2], tot[3]);
         }
         fflush(stdout);
     }

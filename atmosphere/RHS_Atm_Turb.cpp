@@ -386,7 +386,17 @@ void cAtmosphereModel::RHS_Atmosphere_Turb(int i, int j, int k, const CellGeomet
 
     double coeff_buoy     = r_air * g;
     double coeff_energy_p = u_0 * u_0 / (cp_l * t_0);
-    double coeff_energy   = 1.0 / (c_0 * cp_l * t_0);
+    // ATM_RATE_SCALE=1 (default 0; register row HAD-S-RATES) -- THE ICE-SCHEME RATES S [1/s] IN RK4's OWN TIME UNIT.
+    // With T = metricShellLength()/u_0 [s], the unit of horizontal transport and Coriolis (15000 s in ATHAD_PERID):
+    //     water (c, cloud, ice, gr, stored in kg/kg)   d/dt* = T S
+    //     heat  (t = T_K/t_0)                          d/dt* = T L S / (cp_l t_0)
+    // Off, r_humid [kg/m3] stands where T belongs and the heat has an extra 1/c_0: it is 1/c_0 = 47.2 times too large for the
+    // water moved at every level, and both fall with the air density. L and cp stay the constants lv, ls and cp_l.
+    // coeff_MC_* and ATM_SFC_COUPLE keep L_atm/u_0 (register row HAD-TIME).
+    static const bool rate_scale = [](){ const char* e = getenv("ATM_RATE_SCALE"); return e && atoi(e) != 0; }();
+    static const double T_rate = metricShellLength() / u_0;
+    const double rate_fac = rate_scale ? T_rate : r_humid.x[i][j][k];
+    double coeff_energy   = rate_scale ? 1.0 / (cp_l * t_0) : 1.0 / (c_0 * cp_l * t_0);
     double coeff_u_p      = 0.5 * r_air * u_0 * u_0 / L_atm;
     double coeff_trans    = 1.0;
     double coeff_MC_vel   = L_atm / (u_0 * u_0);
@@ -997,8 +1007,8 @@ void cAtmosphereModel::RHS_Atmosphere_Turb(int i, int j, int k, const CellGeomet
     // already account for the latent heat; the diagnostic term was a duplicate.
     rhs_t.x[i][j][k] = pressure_t - transport_t + diffusion_t
         + coeff_MC_t * MC_t.x[i][j][k]
-        + coeff_energy * (S_c.x[i][j][k] + S_r.x[i][j][k]) * lv * r_humid.x[i][j][k]
-        + coeff_energy * (S_i.x[i][j][k] + S_s.x[i][j][k] + S_g.x[i][j][k]) * ls * r_humid.x[i][j][k];
+        + coeff_energy * (S_c.x[i][j][k] + S_r.x[i][j][k]) * lv * rate_fac
+        + coeff_energy * (S_i.x[i][j][k] + S_s.x[i][j][k] + S_g.x[i][j][k]) * ls * rate_fac;
 
     // ----- Held-Suarez Newtonian thermal relaxation (PROTOTYPE, turbulent path) -----
     // Supplies the maintained APE the general circulation otherwise lacks (rhs_t had no
@@ -1149,17 +1159,17 @@ void cAtmosphereModel::RHS_Atmosphere_Turb(int i, int j, int k, const CellGeomet
     }
 
     rhs_c.x[i][j][k] = -transport_c + diffusion_c
-        + coeff_trans * S_v.x[i][j][k] * r_humid.x[i][j][k]
+        + coeff_trans * S_v.x[i][j][k] * rate_fac
         + coeff_MC_q * MC_q.x[i][j][k];
 
     rhs_cloud.x[i][j][k] = -transport_cloud + diffusion_cloud
-        + coeff_trans * S_c.x[i][j][k] * r_humid.x[i][j][k];
+        + coeff_trans * S_c.x[i][j][k] * rate_fac;
 
     rhs_ice.x[i][j][k] = -transport_ice + diffusion_ice
-        + coeff_trans * S_i.x[i][j][k] * r_humid.x[i][j][k];
+        + coeff_trans * S_i.x[i][j][k] * rate_fac;
 
     rhs_g.x[i][j][k] = -transport_g + diffusion_g
-        + coeff_trans * S_g.x[i][j][k] * r_humid.x[i][j][k];
+        + coeff_trans * S_g.x[i][j][k] * rate_fac;
 
     rhs_co2.x[i][j][k] = -transport_co2 + diffusion_co2;
     if(tr_on){                                                          // ATM_TRACE_PROG: CO2's transport and diffusion
