@@ -1353,6 +1353,48 @@ negative. R2 = R1 with the new pass, 20 it, 24 threads, 183 s, no NaN (`gate.py`
 - Not traced: the residual condensation (+0.0022 % per call on R1's) is about as large as the loss that is gone (0.0024 %); that it is the
   same water is a guess. The fall at 18 km (0.9968 -> 0.9940) is the same in both.
 
+## The 200-iteration pair P0 / P1 (2026-12-01): with `ATM_RK_MOIST_BASE=1` the meridional smoothing piles cloud up at the poles
+
+Register rows HAD-RK-BASE, HAD-S-RATES. python/rk200_2026-12-01 (`run.sh`, `cmp.py`, `where.py`, `offline.py`), build `998025d`, 24 threads, 200 it
+from scratch, 1293 / 1275 s, exit 0, no NaN. P0 = `ATM_RK_MOIST_BASE=0`, P1 = 1, nothing else differs: option C + `ATM_SAT_PHASE_AVAIL=1`,
+`ATM_SFC_COUPLE=1`, ACCEL 1, prescribed T, `ATM_RATE_SCALE` off. Slice k = 87; "poles" = the 8 rows at each. Figure: ATHAD/doc/perid_rk200_results.png.
+
+| | P0 | P1 |
+|---|---|---|
+| cloud column, levels 1-18, 86 N, it 0 / 50 / 100 / 150 / 200 [mm] | (200: figure) | 121.4 / 138.0 / 153.0 / 165.8 / **176.9** |
+| same, equator | (200: figure) | 167.7 / 166.2 / 165.0 / 163.8 / 162.6 |
+| largest \|S_r\|, poles, it 50 / 200 [g/(kg s)] (cap 1) | 0.0245 / 0.0245 | 0.0286 / **0.0433** |
+| same, elsewhere | 0.0262 / 0.0261 | 0.0072 / 0.0131 |
+| falling graupel (global maximum, printed every iteration) | none | **from it 140**: 48.9 -> 91.5 mm/d at it 200 |
+| vertical zigzag rms elsewhere, it 50 / 200: vapour | 0.0553 / 0.0553 | 0.0538 / 0.0535 |
+| cloud, cells > 0.001 g/kg | 0.237 / 0.236 | 0.080 / **0.271** |
+| cloud, cells > 0.01 g/kg (this threshold was chosen AFTER seeing the row above) | 0.089 / 0.091 | 0.026 / 0.029 |
+| ice, cells > 0.001 g/kg | 0.552 / 0.543 | 0.350 / **0.459** (0.474 at it 150) |
+| air-row water, it 2 -> 200: frozen weights / current masses | -0.0044 / +0.0092 % | -0.0061 / -0.0053 % |
+| vapour change in SaturationAdjustment, it 200, % per call | -0.820 | -0.0047 (flat since it 20) |
+| c/q_sat at 18.0 km, equator, after `densities()`, it 2 / 200 | 0.804 / 0.806 | 0.997 / **0.978** (still falling) |
+| e/p_sat maximum, levels 1-12, poles / elsewhere, it 200 | 1.000 / 0.999 | 1.009 / 1.001 (flat since it 50) |
+| OLR, first -> last | 138.37 -> 138.36 | 138.35 -> 138.26 W/m2 |
+
+The wind maxima are equal to every printed digit, and there are no dry latitudes in either. The largest moist-step change with current masses is 9.3e-12 %.
+
+- **The cloud at the poles is a smoothing effect: offline test** (`offline.py`, arithmetic, NOT a model run). From P1's saved state at it 50, 75 moist
+  calls with only the conserving meridional pass on vapour and cloud, then condensation / evaporation back to the saved vapour (p and saturation
+  fixed, ice left out; no wind, precipitation or RK4). Change of the cloud column it 50 -> 200, P1 / offline: 86 N +38.9 / +39.2 mm, equator
+  -3.6 / -3.6 mm; all latitudes: rms difference 0.20 mm against an rms change of 12.85 mm, correlation 0.9999. Vapour smoothing
+  alone gives +46.4 mm at 86 N, cloud smoothing alone -1.6 mm. So the pass moves VAPOUR down the pole-ward
+  gradient and it condenses there. It is enough to explain the build-up; a model run with the pass changed has not been made.
+- Its strength as a diffusivity, 0.25 dy^2 per moist step (1.2 s, dy = 111 km): ~2.6e9 m2/s. In P0 RK4 drops the moist step's result, which
+  hides the build-up. Conserving the total does not make the transport physical.
+- 18 km: the offline test gives -1.85 % in vapour against the model's -1.29 % (it 50 -> 200): right sign, 1.4 times too large, so not settled.
+- **The rise in relative cloud noise is in the 0.001-0.01 g/kg cells** (91-95 of ~2 530 cells: 0.40 -> 1.39); the absolute rms elsewhere goes
+  0.00205 -> 0.00222 g/kg, at the poles 0.00240 -> 0.00308. Ice noise grows too. Not traced; C is NOT shown to be free of noise.
+- **Graupel: the agreed condition of HAD-S-RATES ("back in before step 4 if graupel falls") is met.** Flux in the slice: only within 1 degree of
+  a pole at it 150 and 4 degrees at it 200, none at the ground row. That the polar cloud causes it is likely but not tested.
+- **The ice scheme's "graupel fall found" line is not a reliable witness**: it says "no graupel" until call 78, 24 of 101 calls in all, while the
+  `P_graupel mean ... max` line (every iteration) is nonzero from it 140. Why is not traced. `gate.py` used the first; the second is 0 in all of
+  R1, R2 and P0, so their "no graupel" stands. Use the second.
+
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 
 Register row PERID-TRACE-CHEM. `atmosphere/TraceGasAtm.h` (the full derivation is its header comment). WHY: SO2 and
