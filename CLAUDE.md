@@ -1476,6 +1476,41 @@ All the other limits of `gate.py` are met.
 - Option 3 (offline, W1's own cloud at it 200, no source): 5 passes cut the spike from 0.142 to 0.084 g/kg. It would treat the symptom.
 - NOT a default. 200 it are ~2 min of horizontal transport.
 
+## The cloud spike at 58 N / S, 13.1 km, traced; `ATM_CLOUD_PROBE_J` (2026-12-01, print-only)
+
+Register rows HAD-RK-BASE, HAD-S-RATES. python/spike_2026-12-01 (`run.sh`, `trace.py`, `match.py`, `newton.cpp` + `newton_in.py`, `pump.cpp` + `pump.py`, `ice_offline.py`,
+`polar_rate.py`), figure ATHAD/doc/perid_spike_draft.png. `ATM_CLOUD_PROBE_J=<j,j,..>` prints `ATM_CLOUD_PROBE` for those rows (j = 0 is 90 N) instead of the
+equator; unset, its lines are the same. Byte check (2 it, 4 threads, every writer at 2) against `965ab8e`'s source: defaults, W1's settings, and W1's
+settings with the rows 16 / 16 each, the equator probe's lines identical. `make test` passes. **S1** = W1's settings, 50 it, stride 10, 24 threads,
+359 s, exit 0, no NaN. Its three slices at it 50 are NOT byte-identical to W1's: cloud differs by at most 4e-5 g/kg (1.7e-5 of the range), T by
+2e-7 C; not traced (24 threads, another nm and diagnostic stride).
+
+**The cause of the growth (in two parts, SaturationAdjustment and the meridional ice pass).** At level 15 (13.1 km, -13 C):
+1. `adjustSaturation`'s loop goes to a target between q_sat over water and over ice, by the cell's cloud / ice share; once the ice is used up the
+   target is the WATER value. At 58 N it evaporates 0.0706 g/kg, all the ice (0.00068) included.
+2. `clampAndFade` then removes everything above the ICE value (`saturationPressureAuto` below 0 C) and puts it all in CLOUD wherever T >= t_00
+   (-37 C); its comment says "ice below freezing". So each call turns the arriving ice into cloud (net dcloud +0.00063, dice -0.00068).
+3. The meridional ice pass brings new ice from 60-62 N (it 40-50, per 10 it: ice smoothing +0.0035, SaturationAdjustment ice -0.0036, cloud +0.0033,
+   total cloud +0.0036 g/kg).
+
+Checks (offline, with the model's own water formulas): `newton.cpp`, a copy of both steps, gives S1's dc, dcloud and dice for 56-60 N at it 50 to 1e-6 g/kg and
+dT to 1e-5 K. `pump.cpp` (both steps + the ice pass, level 15 only, T and p fixed, from W1's it 0) gives the cloud at 58 N: 0.1074 / 0.1394 at it 50 / 200, W1 0.1079 /
+0.1420; **without the ice pass it stays at 0.0733**. The outcome depends on the cell's cloud: in the 58 N cell, above 0.0706 g/kg (the cloud + ice the loop needs to
+evaporate) the ice becomes cloud; below it cloud can become ice. The switch is not one-way: at 0.041-0.050 the loop does not settle within 20 passes and below about 0.049 the ice goes too.
+At 57 N it alternates between two results (cloud + ice gone, or ice +0.014 g/kg), the same after 2000 passes, by whether the pass number is even or odd.
+**The 0 C line one level below is withdrawn as the likely cause:** level 15 alone reproduces the growth. What sets the small peak at it 0 (0.071 against
+0.060) and whether the line has a part in it is not traced. In the smoothing stage c falls and cloud rises by about 6e-5 g/kg per call in the row means
+(SaturationAdjustment does about the opposite): smoothing alone cannot turn one into the other. NOT traced.
+
+**The polar rain rate** (`polar_rate.py`, probe at 86 N, 9.2 km, it 48 -> 198): in W1 cloud and T are flat, the snow falling in rises 44 -> 63 mm/d (V1 65 -> 163),
+and melting and shedding of that snow give nearly all the rise of S_r; autoconversion does not. Ice at 14.6 km above it rises 0.00002 -> 0.0013 g/kg and the snow at
+13.1 km 0.006 -> 0.41 mm/d; that this feeds the snow is likely, not tested. **The ice itself** (`ice_offline.py`, arithmetic): today's ice pass alone, from W1's
+it 50, gives 0.00119 g/kg at 86 N, 14.6 km at it 200 (W1 0.00130) and 0.00088 at 89 N (0.00098).
+
+**Fixes, drafted only, none in the model** (pump.cpp, 100 calls from W1's it 0; cloud at 58 N, today 0.1394): (1) no meridional ice pass 0.0733; (2) `clampAndFade`
+gives back the ice the loop took as ice 0.0714; (3) the loop uses `clampAndFade`'s limit 0.0639 (about 0.01 g/kg less cloud and less ice, from it 50 vapour +1 to +2 %;
+all rows settle). Also tried: `clampAndFade` with the loop's limit, which removed most of the cloud (from it 50: 0.108 -> 0.038 at 58 N). No rain, wind or RK4 in these.
+
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 
 Register row PERID-TRACE-CHEM. `atmosphere/TraceGasAtm.h` (the full derivation is its header comment). WHY: SO2 and

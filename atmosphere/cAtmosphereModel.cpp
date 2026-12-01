@@ -597,7 +597,7 @@ static void iceCensusFn(cAtmosphereModel& m, const char* where)
 // the stage sums add up to each level's total change since the first call. Also kept: the state AFTER each stage in the
 // printing iteration, with the mean of c / q_sat(T, p) there, i.e. the saturation THAT stage leaves behind. Printed at
 // iterations 1-3, at the diagnostic stride and at the last iteration. ATM_CLOUD_PROBE_I=<i> (default 1): the first of the
-// 8 levels. Reads only.
+// 8 levels. ATM_CLOUD_PROBE_J=<j,j,..> (default: the equator row): the rows (j = 0 is 90 N), one block each. Reads only.
 static void cloudProbe(cAtmosphereModel& m, const char* stage, int iter_n, int nm)
 {
     static const bool on = [](){ const char* e = getenv("ATM_CLOUD_PROBE"); return e && atoi(e) != 0; }();
@@ -605,12 +605,23 @@ static void cloudProbe(cAtmosphereModel& m, const char* stage, int iter_n, int n
     static const int L0 = [](){ const char* e = getenv("ATM_CLOUD_PROBE_I"); const int v = e ? atoi(e) : 1; return v > 0 ? v : 1; }();
     const int NL = 8, NF = 4;                                           // fields: T [K], c, cloud, ice [g/kg]
     struct Acc { double d[8][4] = {}; double st[8][5] = {}; long calls = 0; };
-    static double prev[8][4];
-    static bool have_prev = false;
-    static std::vector<std::string> order;
-    static std::map<std::string, Acc> acc;
+    struct Row { int j = 0; double prev[8][4] = {}; bool have_prev = false; std::vector<std::string> order; std::map<std::string, Acc> acc; };
+    static std::vector<Row> rows = [&m](){
+        std::vector<Row> r;
+        if (const char* e = getenv("ATM_CLOUD_PROBE_J"))
+            for (const char* c = e; *c; ) {
+                char* end = nullptr; const long v = strtol(c, &end, 10);
+                if (end == c) { c++; continue; }
+                if (v >= 1 && v < m.jm - 1) { Row x; x.j = (int)v; r.push_back(x); }
+                c = end;
+            }
+        if (r.empty()) { Row x; x.j = (m.jm - 1) / 2; r.push_back(x); }
+        return r; }();
+    static const bool named = getenv("ATM_CLOUD_PROBE_J") != nullptr;
     if (m.im < L0 + NL + 1) return;
-    const int j = (m.jm - 1) / 2;
+    for (Row& R : rows) {
+    const int j = R.j;
+    char where[32]; snprintf(where, sizeof(where), named ? "j = %d mean" : "equator mean", j);
     double now[8][5] = {};
     for (int l = 0; l < NL; l++) {
         const int i = L0 + l; int n = 0;
@@ -626,22 +637,22 @@ static void cloudProbe(cAtmosphereModel& m, const char* stage, int iter_n, int n
         for (int f = 0; f < 5; f++) now[l][f] /= n;
     }
     const std::string key(stage);
-    if (!acc.count(key)) order.push_back(key);
-    Acc& a = acc[key];
+    if (!R.acc.count(key)) R.order.push_back(key);
+    Acc& a = R.acc[key];
     for (int l = 0; l < NL; l++) {
-        for (int f = 0; f < NF; f++) { if (have_prev) a.d[l][f] += now[l][f] - prev[l][f]; prev[l][f] = now[l][f]; }
+        for (int f = 0; f < NF; f++) { if (R.have_prev) a.d[l][f] += now[l][f] - R.prev[l][f]; R.prev[l][f] = now[l][f]; }
         for (int f = 0; f < 5; f++) a.st[l][f] = now[l][f];
     }
-    have_prev = true; a.calls++;
+    R.have_prev = true; a.calls++;
     if (key == "end of iteration" && (iter_n <= 3 || iter_n % m.diagnosticStride() == 0 || iter_n == nm)) {
         for (int l = 0; l < NL; l++) {
             double tot[4] = {};
-            printf("      [cloud probe] iter %d level %d (%.0f m), equator mean: change per stage summed since the first call | state after the stage\n",
-                   iter_n, L0 + l, m.get_layer_height(L0 + l));
+            printf("      [cloud probe] iter %d level %d (%.0f m), %s: change per stage summed since the first call | state after the stage\n",
+                   iter_n, L0 + l, m.get_layer_height(L0 + l), where);
             printf("      [cloud probe] %-42s %13s %13s %13s %13s | %11s %11s %11s %11s %8s %6s\n", "stage", "dT [K]", "dc [g/kg]",
                    "dcloud", "dice", "T [K]", "c", "cloud", "ice", "c/qsat", "calls");
-            for (const std::string& kk : order) {
-                const Acc& b = acc[kk];
+            for (const std::string& kk : R.order) {
+                const Acc& b = R.acc[kk];
                 for (int f = 0; f < NF; f++) tot[f] += b.d[l][f];
                 printf("      [cloud probe] %-42s %13.9f %13.9f %13.9f %13.9f | %11.6f %11.8f %11.8f %11.8f %8.5f %6ld\n", kk.c_str(),
                        b.d[l][0], b.d[l][1], b.d[l][2], b.d[l][3], b.st[l][0], b.st[l][1], b.st[l][2], b.st[l][3], b.st[l][4], b.calls);
@@ -649,6 +660,7 @@ static void cloudProbe(cAtmosphereModel& m, const char* stage, int iter_n, int n
             printf("      [cloud probe] %-42s %13.9f %13.9f %13.9f %13.9f |\n", "TOTAL", tot[0], tot[1], tot[2], tot[3]);
         }
         fflush(stdout);
+    }
     }
 }
 
