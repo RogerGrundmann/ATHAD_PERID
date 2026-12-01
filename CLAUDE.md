@@ -1003,14 +1003,31 @@ no NaN, all defaults, `ATM_SFC_COUPLE=1` at ACCEL 1, `ATM_PROGNOSTIC_T=0`; level
   there is ONE pass, and it reads the snow flux that `damp_wiggles` smoothed after the previous call. At call 10 the two warm levels
   use 194.4 and 64.8 mm/d (3/4 and 1/4 of the cap) where 259.2 and ~0 arrive. In the lower one `S_s_shed` (cloud to rain) is
   ~85 % of S_r, and `S_s_dep` takes -0.8 to -1.1e-3 g/(kg s) from that snow and sets the sign of S_v. `ATM_PRECIP_PROBE=1` (surface test,
-  default 0) should allow a second pass on unsmoothed fluxes: read from the code, NOT tested.
+  default 0) gives a second pass on unsmoothed fluxes: tested, next paragraph.
 - **Against ICON** (release-2024.01, `gscp_graupel.f90`; our printed `S_s_dep` is reproduced from the probed values, to 1 % where it
   is nearly zero): the driver q_v - q_sat(0 C) is POSITIVE in all 8 warm cells with snow, so ICON turns +4.1 to +6.9e-4 g/(kg s)
   (same snow) of vapour into rain, where this code has -1.1e-3 to +5e-6, negative in 7 of the 8. With only the
   constant corrected (2.41897 -> 0.241897) it would be -1.5e-4 to +8e-7: the driver matters as much as the constant. ICON's term
   is 2-3 % of S_r in the upper warm level, 6-7 % in the lower.
 
-Not shown: other longitudes at those levels, a longer run, or what any correction does. Rain stays at its flux cap.
+**`ATM_PRECIP_PROBE=1` tested (run P = R + this setting, same program, 166 s, no NaN; `cmp_P.py`, `mismatch.py`; default still 0).** Call 10:
+
+| | R (0) | P (1) |
+|---|---|---|
+| snow used / arriving, equator, upper warm level (11.7 km) | 194.4 / 259.2 mm/d | 259.2 / 259.2 |
+| same, lower warm level (10.4 km) | 64.8 / ~0 | 0 / 0 |
+| S_r, lower warm level, equator | 1.04e-2 g/(kg s) | 1.87e-3 |
+| S_r, upper warm level, equator | 1.94e-2 | 2.51e-2 (more snow, the amount that arrives) |
+| S_v, lower warm level, equator | +8.5e-4 | -2.2e-4 (the sign changes) |
+| sum of \|used - arriving\|, 4 rows, levels 11-18: warm / cold cells | 518 / 477 mm/d | **0** / 353 |
+| largest single cold-cell difference | 62.5 mm/d | 132 (equator, 14.6 km) |
+
+The lower warm level's S_r falls 80-82 % at all four rows. ABOVE the freezing level two passes are not converged: the sum is 26 %
+lower but the largest cell is worse, and the slice's snow flux differs from R's by up to 107 mm/d (`iter_prec_end` = 2; more passes not
+tested). Largest rate in the slice 0.028 of the cap of 1; no graupel flux. In 20 it the slice's T moves by 9e-6 K and the vapour by 4e-7 kg/kg
+at most; OLR (136.90), the drift and the surface rain (at its cap) are the same to the printed digits, the drift to 1e-4 %.
+
+Not shown: other longitudes at those levels, a longer run, or what the ICON formulas do. Rain stays at its flux cap.
 
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 
