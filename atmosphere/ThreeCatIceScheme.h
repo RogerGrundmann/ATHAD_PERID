@@ -251,7 +251,7 @@ private:
         // equator): the rows, one block each. Needed for the melting layer, which is above level 8 and moves with latitude.
         static const bool rate_probe = [](){ const char* e = getenv("ATM_RATE_PROBE"); return e && atoi(e) != 0; }();
         static int rate_calls = 0;
-        constexpr int RP_PRE = 51, RP_N = 62, RP_L = 8;             // rows RP_PRE+ are filled after the flux update
+        constexpr int RP_PRE = 52, RP_N = 66, RP_L = 8;             // rows RP_PRE+ are filled after the flux update
         static const int rp_i0 = [](){ const char* e = getenv("ATM_RATE_PROBE_I"); const int v = e ? atoi(e) : 1; return v > 0 ? v : 1; }();
         static const std::vector<int> rp_rows = [this](){
             std::vector<int> r;
@@ -287,6 +287,21 @@ private:
         //     through S_r as before. P_max_flux still caps the rain flux and can discard part of it (counted below).
         // Only with ATM_PRECIP_BANDS on (default). Sublimation (S_s_dep, S_g_dep) is NOT limited here. 0 = the old melting.
         static const bool melt_limit = [](){ const char* e = getenv("ATM_MELT_LIMIT"); return !e || atoi(e) != 0; }();
+
+        // ATM_SNOW_MELT_ICON=1 (default 0; register row HAD-S-RATES) -- SNOW ABOVE 0 C AS IN ICON (gscp_graupel.f90,
+        // release-2024.01-public). With d0 = q_v - q_sat(0 C) (a melting particle is at 0 C):
+        //   melting, T > T_0 - 3339.5 K d0:  dep = (31282.3/p + 0.241897) d0 X   (was 2.41897 and q_v - q_ice(T_air))
+        //       d0 >= 0: dep is vapour -> RAIN (S_conr); the snow only melts
+        //       d0 <  0: snow evaporates, at most what arrives, and that part is taken out of the melting
+        //   no melting:  dep = (0.28003 - 0.146293e-6 p) (q_v - q_sat,water(T)) X, the same supply limit (the old branch
+        //       could not be reached: its t_crit is never above t_0)
+        // The supply is ATM_MELT_LIMIT's (the flux arriving in this pass over rho h); what melts or evaporates leaves the
+        // flux passed down. Every correction is applied to S_v, S_s and S_r together, so water is conserved, and RK4's
+        // lv (S_c + S_r) + ls (S_i + S_s + S_g) gives the matching heat. Needs ATM_MELT_LIMIT and ATM_PRECIP_BANDS.
+        // q_sat(0 C) is this model's mass fraction at p; ICON's, built from the air density, is larger by T/T_0.
+        // Graupel is unchanged, its negative factor above 1.96 bar included.
+        static const bool icon_snow = melt_limit && precip_bands_fix &&
+            [](){ const char* e = getenv("ATM_SNOW_MELT_ICON"); return e && atoi(e) != 0; }();
 
         // Thread-local accumulators for the OMP reduction
         double local_max_rain = 0.0, local_max_snow = 0.0, local_max_graupel = 0.0;
@@ -597,6 +612,19 @@ private:
                             S_g_melt = melt_driver * (7.39441e-5  + 12.31698 * inv_p_u_0) * rh_rqg_06;
                         }
 
+                        double S_conr = 0.0;                                    // ATM_SNOW_MELT_ICON: vapour -> rain
+                        if(icon_snow && t_u >= m.t_0){                          // the supply limits follow the flux update
+                            const double d0 = c_ijk - q_sat_t_0;
+                            if(t_u > m.t_0 - 3339.5 * d0){                      // melting; S_s_melt is ICON's already
+                                const double dep = (31282.3*inv_p_u_0 + 0.241897) * d0 * rh_rqs_08;
+                                S_s_dep = std::min(dep, 0.0);
+                                S_conr  = std::max(dep, 0.0);
+                            }else{
+                                S_s_dep  = (0.28003 - 0.146293e-6*p_u_0) * (c_ijk - q_sat) * rh_rqs_08;
+                                S_s_melt = 0.0;
+                            }
+                        }
+
                         double S_i_melt = (t_u > m.t_0 && ice_i > 0.0)
                             ? ice_i / dt_snow_dim : 0.0;
 
@@ -625,6 +653,10 @@ private:
                                            - S_i_au - S_d_au - S_s_agg - S_g_agg - S_i_cri;
                         m.S_r.x[i][j][k] =  S_c_au + S_ac - S_ev + S_s_shed + S_g_shed
                                            - S_r_cri - S_r_frz + S_s_melt + S_g_melt;
+                        if(icon_snow && S_conr > 0.0){                          // ATM_SNOW_MELT_ICON
+                            m.S_v.x[i][j][k] -= S_conr;
+                            m.S_r.x[i][j][k] += S_conr;
+                        }
                         if (cap_probe && m.S_r.x[i][j][k] > 0.0) {
                             #pragma omp critical(srmax)
                             if (m.S_r.x[i][j][k] > g_max_Sr) {
@@ -652,7 +684,7 @@ private:
                                 1e3*S_s_agg, 1e3*S_g_agg, 1e3*S_i_cri, 1e3*S_r_cri, 1e3*S_r_frz, 1e3*S_s_melt, 1e3*S_g_melt,
                                 1e3*S_csg, 1e3*m.S_v.x[i][j][k], 1e3*m.S_c.x[i][j][k], 1e3*m.S_i.x[i][j][k],
                                 1e3*m.S_r.x[i][j][k], 1e3*m.S_s.x[i][j][k], 1e3*m.S_g.x[i][j][k],
-                                1e-3*p_u, 1e3*q_Ice, 1e3*q_sat_t_0 };
+                                1e-3*p_u, 1e3*q_Ice, 1e3*q_sat_t_0, 1e3*S_conr };
                             const size_t o = (size_t)rp_o;
                             for (int n = 0; n < RP_PRE; n++) rp_buf[o * RP_N + n] = v[n];
                             rp_set[o] = 1;
@@ -722,22 +754,31 @@ private:
                                 m.P_snow.x[i+1][j][k]    + prod_s - melt_out_s));
                             m.P_graupel.x[i][j][k] = std::min(P_max_flux, std::max(0.0,
                                 m.P_graupel.x[i+1][j][k] + prod_g - melt_out_g));
-                            double ms = S_s_melt, mg = S_g_melt;
+                            double ms = S_s_melt, mg = S_g_melt, ds = S_s_dep;
                             if (melt_limit && t_u >= m.t_0) {                // ATM_MELT_LIMIT
                                 const double rho_h = r_h_i * step_table[std::max(i - 1, 0)];
                                 ms = std::min(std::max(0.0, S_s_melt), (rho_h > 0.0) ? m.P_snow.x[i][j][k]    / rho_h : 0.0);
                                 mg = std::min(std::max(0.0, S_g_melt), (rho_h > 0.0) ? m.P_graupel.x[i][j][k] / rho_h : 0.0);
+                                if (icon_snow && S_s_dep < 0.0) {            // ATM_SNOW_MELT_ICON: evaporation <= supply, out of the melting
+                                    ds = std::max(S_s_dep, (rho_h > 0.0) ? -m.P_snow.x[i][j][k] / rho_h : 0.0);
+                                    ms = std::max(0.0, ms + ds);
+                                    m.S_s.x[i][j][k] += ds - S_s_dep;
+                                    m.S_v.x[i][j][k] -= ds - S_s_dep;
+                                }
                                 m.S_s.x[i][j][k] += S_s_melt - ms;
                                 m.S_g.x[i][j][k] += S_g_melt - mg;
                                 m.S_r.x[i][j][k] -= (S_s_melt - ms) + (S_g_melt - mg);
                                 melt_below_s = rho_h * ms;
                                 melt_below_g = rho_h * mg;
+                                if (icon_snow && ds < 0.0) melt_below_s -= rho_h * ds;   // the evaporated flux leaves too
                             }
                             if (rp_o >= 0) {                                 // ATM_RATE_PROBE: the state after this pass
                                 const double w[RP_N - RP_PRE] = { 1e3 * ms, 1e3 * mg, 86400.0 * m.P_rain.x[i][j][k],
                                     86400.0 * m.P_snow.x[i][j][k], 86400.0 * m.P_graupel.x[i][j][k],
                                     86400.0 * melt_below_s, 86400.0 * melt_below_g, 86400.0 * std::max(0.0, want_r - P_max_flux),
-                                    1e3 * m.S_r.x[i][j][k], 1e3 * m.S_s.x[i][j][k], 1e3 * m.S_g.x[i][j][k] };
+                                    1e3 * m.S_r.x[i][j][k], 1e3 * m.S_s.x[i][j][k], 1e3 * m.S_g.x[i][j][k],
+                                    1e3 * ds, 1e3 * m.S_v.x[i][j][k], 1e3 * (m.S_v.x[i][j][k] + m.S_c.x[i][j][k]
+                                        + m.S_i.x[i][j][k] + m.S_r.x[i][j][k] + m.S_s.x[i][j][k] + m.S_g.x[i][j][k]) };
                                 const size_t o = (size_t)rp_o;
                                 for (int n = RP_PRE; n < RP_N; n++) rp_buf[o * RP_N + n] = w[n - RP_PRE];
                             }
@@ -785,10 +826,10 @@ private:
                     "S_c_c", "S_ev", "S_i_dep", "S_s_dep", "S_g_dep", "S_nuc", "S_c_au", "S_ac", "S_c_frz", "S_i_melt",
                     "S_s_rim", "S_g_rim", "S_s_shed", "S_g_shed", "S_i_au", "S_d_au", "S_s_agg", "S_g_agg", "S_i_cri",
                     "S_r_cri", "S_r_frz", "S_s_melt", "S_g_melt", "S_csg", "SUM S_v", "SUM S_c", "SUM S_i", "SUM S_r",
-                    "SUM S_s", "SUM S_g", "p [bar]", "q_sat ice at T [g/kg]", "q_sat at 0 C [g/kg]",
+                    "SUM S_s", "SUM S_g", "p [bar]", "q_sat ice at T [g/kg]", "q_sat at 0 C [g/kg]", "S_conr (vapour to rain)",
                     "melt snow (applied)", "melt graupel (applied)", "P_rain in, this pass", "P_snow in, this pass",
                     "P_graupel in, this pass", "snow melted [mm/d]", "graupel melted [mm/d]", "rain lost to P_max_flux",
-                    "FINAL S_r", "FINAL S_s", "FINAL S_g" };
+                    "FINAL S_r", "FINAL S_s", "FINAL S_g", "snow dep (applied)", "FINAL S_v", "FINAL sum of all S" };
                 for (size_t r = 0; r < rp_nr; r++) {
                 const size_t base = r * RP_L * m.km;
                 int cnt[RP_L];

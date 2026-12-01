@@ -1034,6 +1034,47 @@ at most; OLR (136.90), the drift and the surface rain (at its cap) are the same 
 
 Not shown: other longitudes at those levels, a longer run, or what the ICON formulas do. Rain stays at its flux cap.
 
+## `ATM_SNOW_MELT_ICON` -- snow above 0 C as in ICON (2026-12-01), default 0 = off
+
+Register row HAD-S-RATES. `ThreeCatIceScheme.h`; source: ICON `gscp_graupel.f90`, release-2024.01-public (COSMO not read). Needs
+`ATM_MELT_LIMIT` and `ATM_PRECIP_BANDS` (both default on), else it does nothing. With d0 = q_v - q_sat(0 C), and X the snow factor:
+
+- **melting, T > T_0 - 3339.5 K d0:** rate (31282.3/p + 0.241897) d0 X (was 2.41897, and q_v - q_ice at the AIR temperature).
+  d0 >= 0: vapour -> rain (`S_conr`), the snow only melts. d0 < 0: the snow evaporates, taken out of the melting.
+- **no melting:** (0.28003 - 0.146293e-6 p) (q_v - q_sat,water(T)) X. The old branch for this could not be reached: its
+  `t_crit` is never above `t_0`.
+- evaporation is limited by the snow arriving in this pass (`ATM_MELT_LIMIT`'s supply), and what melts or evaporates leaves the
+  flux passed down. Each correction goes to S_v, S_s and S_r together. The heat (lv and ls in RK4) was only checked by reading.
+
+q_sat(0 C) is this model's mass fraction; ICON's, built from the air density, is larger by T/T_0 (2-7 % in the probed warm cells
+with snow). Graupel is unchanged, its factor included. The probe has four new lines (`S_conr`, applied snow deposition, `FINAL S_v`,
+the sum of all S).
+
+**Tests** (python/iconsnow_2026-12-01, `run.sh`). Byte check, 2 it, 4 threads, every writer at 2, against `0fec1ba`: unset 16 / 16, control
+`=1` 5 / 16. `make test` passes. d0 is positive in every probed warm cell with arriving snow at call 10, so the normal runs do not reach the
+evaporating and the non-melting case: two scratch programs force them (`bin_forced_*`, tests only; `forced.py`). They reach
+8 and 15 warm cells with evaporation; the supply limit acts in both; in all probed warm cells the sum of all S is at most
+4e-16 of the largest rate, and no more snow leaves than arrives.
+
+**20 it, 24 threads, I0 (off) / I1 (on)** (R's settings on the new defaults, 164 / 156 s, no NaN; `cmp.py`). Call 10, the warm cell with
+arriving snow at each of the four rows (p 2.2-3.2 bar):
+
+| | I0 | I1 |
+|---|---|---|
+| snow deposition applied, 4 cells [g/(kg s)] | -5.6e-4 .. +6.5e-6 | 0 |
+| vapour to rain (`S_conr`) | - | +5.0e-4 .. +7.9e-4 |
+| S_v, equator | +1.4e-4 | -9.2e-4 |
+| snow lost (melting + evaporation), equator | 9.0e-4, 1.5 x what arrives (6.0e-4) | 6.0e-4, = what arrives |
+| S_r | | +2.2 to +3.0 % |
+
+So the old code took more snow out of the rates than arrives (3 of the 4 cells), because its evaporation was not limited. Largest rate in the
+slice 0.029 of the cap of 1; no graupel flux. Over 20 it the slice's T differs by at most 1.1e-5 K, vapour by 5.7e-7 kg/kg and cloud
+water by 5.9e-4 g/kg (level 2, far from the snow; not attributed, no noise floor was run here); OLR (136.90) is the same, the printed drift to
+1e-4 %, and the surface rain is at its cap in both.
+
+Not shown: that ICON's fits hold at these pressures or in CO2, natural cases of the two forced branches, a longer run. RK4 still
+scales heat and water differently (the next part of step 2).
+
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 
 Register row PERID-TRACE-CHEM. `atmosphere/TraceGasAtm.h` (the full derivation is its header comment). WHY: SO2 and
