@@ -603,6 +603,9 @@ static void iceCensusFn(cAtmosphereModel& m, const char* where)
 // printing iteration, with the mean of c / q_sat(T, p) there, i.e. the saturation THAT stage leaves behind. Printed at
 // iterations 1-3, at the diagnostic stride and at the last iteration. ATM_CLOUD_PROBE_I=<i> (default 1): the first of the
 // 8 levels. ATM_CLOUD_PROBE_J=<j,j,..> (default: the equator row): the rows (j = 0 is 90 N), one block each. Reads only.
+// ATM_CLOUD_PROBE_K=<k> (2026-12-02, register row PERID-POLAR-ICE): one longitude column k instead of the mean over k = 1..km-2.
+// That mean includes k = 1 and km-2, which carry the longitude seam's values: at 86 N, 14.6 km, it 40 their ice is ~7000x the
+// interior's, enough to dominate the mean. Unset: the mean, as before.
 static void cloudProbe(cAtmosphereModel& m, const char* stage, int iter_n, int nm)
 {
     static const bool on = [](){ const char* e = getenv("ATM_CLOUD_PROBE"); return e && atoi(e) != 0; }();
@@ -623,14 +626,19 @@ static void cloudProbe(cAtmosphereModel& m, const char* stage, int iter_n, int n
         if (r.empty()) { Row x; x.j = (m.jm - 1) / 2; r.push_back(x); }
         return r; }();
     static const bool named = getenv("ATM_CLOUD_PROBE_J") != nullptr;
+    static const int K1 = [&m](){ const char* e = getenv("ATM_CLOUD_PROBE_K"); if (!e) return -1;
+        const int v = atoi(e); return (v >= 0 && v < m.km) ? v : -1; }();
     if (m.im < L0 + NL + 1) return;
     for (Row& R : rows) {
     const int j = R.j;
-    char where[32]; snprintf(where, sizeof(where), named ? "j = %d mean" : "equator mean", j);
+    char where[48];
+    if (K1 >= 0) snprintf(where, sizeof(where), "j = %d, k = %d", j, K1);
+    else         snprintf(where, sizeof(where), named ? "j = %d mean" : "equator mean", j);
     double now[8][5] = {};
     for (int l = 0; l < NL; l++) {
         const int i = L0 + l; int n = 0;
-        for (int k = 1; k < m.km - 1; k++) {
+        const int k_lo = (K1 >= 0) ? K1 : 1, k_hi = (K1 >= 0) ? K1 + 1 : m.km - 1;
+        for (int k = k_lo; k < k_hi; k++) {
             const double T = m.t.x[i][j][k] * m.t_0, c = m.c.x[i][j][k];
             const double qs = SaturationH2O::saturationMassFractionAt(T, m.p_stat.x[i][j][k],
                                   AtmMixture::M_nonwater(c, m.co2.x[i][j][k], m.m_comp.M_bg));

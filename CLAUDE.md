@@ -1673,6 +1673,21 @@ trends of it 50-200 at about the same rate per iteration over twice the window: 
 58 N / S spike (0.073 g/kg, +0.001 in 300 it), every polar noise limit, the cloud column. S4 at it 200 against I1 at it 200: cloud and ice within 1.4e-4 g/kg,
 T 1.2e-7 K (run-to-run). NOTE: on I1's settings, not at the defaults -- the knobs that make this state are still default 0.
 
+## `ATM_CLOUD_PROBE_K=<k>` -- the cloud probe on one longitude column (2026-12-02), print-only
+
+Register row PERID-POLAR-ICE. `cloudProbe()` in `cAtmosphereModel.cpp`: with `ATM_CLOUD_PROBE_K=<k>` the probe follows column k instead of the mean over
+k = 1..km-2; unset, the mean as before. WHY: that mean includes k = 1 and km-2, which carry the longitude seam's values. At 86 N, 14.6 km, it 40
+(python/polarice_2026-12-02, T2's panorama, I1's settings) the seam columns k = 0, 1, 359, 360 hold 0.0014059 g/kg of ice against 0.0000002 in the interior
+(~7000x), with the vapour lower by the same amount and T 0.0025 K colder; the anomaly falls ~3x per column (k = 2: 0.00047, k = 3: 0.00016). So the mean
+probe (T1) reported the seam: its "smoothing turns vapour into ice" was the zonal pass spreading the seam's ice, which SaturationAdjustment then evaporated.
+The seam itself is not traced. **Byte check** (2 it, 4 threads, every writer at 2, against the build without the option): probe off, probe on, and probe on
+with `_K=87`, 16 / 16 output files identical each; the probe's 984 lines identical without `_K` and different with it.
+
+**What the interior column shows** (T3, I1's settings + the probe at k = 87, 200 it, 24 threads; 86 N, 14.6 km, it 100 -> 200): ice +0.0000780 g/kg, of
+which SaturationAdjustment deposits +0.0000744 out of vapour that RK4 brings in (+0.0000643, steady), RK4's own ice change +0.0000036; the smoothing 0.
+86 S identical. Hypothesis, under test (T4 = T3 + `ATM_RATE_SCALE=1`): the ice -> snow sink reaches the state only through RK4's rates, scaled far too weak
+(HAD-S-RATES), while the deposition is applied directly.
+
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 
 Register row PERID-TRACE-CHEM. `atmosphere/TraceGasAtm.h` (the full derivation is its header comment). WHY: SO2 and
