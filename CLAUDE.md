@@ -1651,6 +1651,28 @@ the largest printed snow rate 14 190 -> 22 030 mm/a (+55 %). The snow into 86 N 
 - The polar vertical ice is a level the rule sets in the first 50 iterations (the re-split), not a growth.
 - Open, not done: a rule without the thin liquid tail (e.g. IFS's quadratic weight), offline first; or a cutoff for the vertical measure agreed beforehand.
 
+## Step 4: the 500-iteration run S4 on I1's settings (2026-12-02); two rows closed, the polar ice open
+
+Register rows HAD-S-RATES, HAD-RK-BASE; closes PERID-SUBSAT-CLOUD and PERID-DRY-TOP (the user, 12-02); opens PERID-POLAR-ICE. python/step4_2026-12-02
+(`run.sh`, `gate.py` with its checksum, `gate.out`). **S4 = I1's settings** (`ATM_SAT_PHASE_AVAIL=1 ATM_RK_MOIST_BASE=1 ATM_MOIST_SMOOTH=2 ATM_C_NO_MERID=1
+ATM_CLOUD_NO_MERID=1 ATM_ICE_NO_MERID=1 ATM_SFC_COUPLE=1 ATM_SFC_ACCEL=1`, `ATM_SAT_PHASE_RULE` off), from scratch, 500 it, 24 threads, 3185 s, exit 0, no NaN;
+binary = the build of `19a7f89`. Limits agreed with the user BEFORE the run; judged at every output it 250-500.
+
+| agreed quantity | limit | S4 |
+|---|---|---|
+| the dip: lowest e/p_sat in cells with cloud, 0.5-5.2 km; equator 1.6 km | >= 0.97 | 1.0000; 1.0000 (P0 0.83, run_1000 0.50) |
+| dry layers: latitudes with a lapse > 9 K/km below 6 km | 0 | 0 (steepest 7.27 K/km) |
+| the 13-18 km rise: largest e/p_sat at levels 15-18; equator change it 200 -> 500 | <= 1.05; <= +0.01 | 1.0003; <= 0.0001 |
+| water: air rows, frozen weights, 500 it; per moist step | 0.05 %; 1e-5 % | -0.0106 %; 7.4e-12 % |
+| graupel; OLR against I1 at it 200 | none; 0.5 % | 0 of 501; 138.2 / 138.3 |
+
+**NOT ALL LIMITS MET** -- four limits carried over from I1's gate (the user: its met limits as they were, its four missed noise limits as growth it 200 -> 500
+<= +20 %): polar ice at 86 N 14.6 km +0.000236 g/kg (limit 0.000129, 10 % of W1's it 50 -> 200), snow into 86 N 9.2 km 47.6 -> 54.7 mm/d (+15 %, limit +10 %),
+|S_r| at 87 S +14 % (limit +10 %), meridional cloud zigzag away from the poles 0.0087 -> 0.0106 (+21 %, its level limit 0.02 met). These are I1's slow
+trends of it 50-200 at about the same rate per iteration over twice the window: the polar ice -> snow -> rain chain still rises at 500 it. Met: the
+58 N / S spike (0.073 g/kg, +0.001 in 300 it), every polar noise limit, the cloud column. S4 at it 200 against I1 at it 200: cloud and ice within 1.4e-4 g/kg,
+T 1.2e-7 K (run-to-run). NOTE: on I1's settings, not at the defaults -- the knobs that make this state are still default 0.
+
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 
 Register row PERID-TRACE-CHEM. `atmosphere/TraceGasAtm.h` (the full derivation is its header comment). WHY: SO2 and
