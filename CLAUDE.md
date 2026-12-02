@@ -1732,6 +1732,25 @@ precipitation is ~3 % of the real one, and the deck (initCloudIce's 160 kg/m2) i
 
 T5 wrote no panorama, sphere, cloudview or restart (panorama_print 100000, restart off); a rerun for them was declined.
 
+**The it-690 event, traced from T5's log (2026-12-02, no new run): `densities()`' saturation switch, set off by the rain-out.** At 86 N (86 S
+identical), the probe's state after `densities()`:
+1. Level 12 (9.2 km) loses vapour in RK4, ~-0.010 g/kg per 100 it to it 600 (which RK4 term is not attributed: T5 has no split of RK4's water
+   tendency).
+2. Up to it 600 SaturationAdjustment made it up from the layer's own cloud (+0.0109 g/kg of vapour per 100 it).
+3. That cloud is used up (0.027 g/kg at it 400, 0.000004 at 600), rained out by S_ac like the global deck above; after it nothing refills the vapour.
+4. Level 12's c / q_sat as `densities()` tests it: 0.99903 (600), 0.99578 (660), 0.99240 (680), **0.98890 (700)**, against the 0.99 threshold
+   (`ThermoAtm.h`, `saturated = q_v >= 0.99 q_s || q_v + cloud + ice >= q_s`); no cloud, so the `ATM_MOIST_CLOUDY` half fails too.
+5. The lapse from level 12 to 13 turns moist -> dry: level 13 273.29 -> 270.63 K (-2.66 K), levels 14-16 -2.5 to -2.9 K with it; level 17 is on
+   t_skin and does not move.
+6. Levels 13-16 are then supersaturated: SaturationAdjustment condenses 0.19 g/kg of cloud and 0.011 g/kg of ice at 10.4 km, 0.010 g/kg of ice at
+   14.6 km (x25); the snow into 86 N rises to the cap.
+
+So the 0.99 test is an on/off switch on the lapse rate of the whole prescribed column above: a 1 % humidity change at one level moves 10-15 km by
+~2.7 K in one step. Its comment chose 0.99 against flicker between levels; it still switches in time wherever a cloud-free layer under a cloud
+dries slowly. The RK4 drying of level 12 about triples after the switch (-0.046 g/kg per 100 it, it 700-800). 82 N had not switched by it 1000.
+Open: the RK4 term that dries level 12; whether to blend the dry and moist lapse over a humidity band (e.g. 0.97-1.00) instead of switching at
+0.99; whether `ATM_RATE_SCALE=1` should wait until the deck is in balance.
+
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 
 Register row PERID-TRACE-CHEM. `atmosphere/TraceGasAtm.h` (the full derivation is its header comment). WHY: SO2 and
