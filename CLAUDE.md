@@ -1626,8 +1626,30 @@ python/phase6_2026-12-02 (`run.sh`, `gate.py` with its checksum).
 
 **Byte check** (2 it, 4 threads, every writer at 2, against `fac4b2e`'s source = the 12-01 runs of python/noimerid_2026-12-01): defaults 16 / 16,
 I1's settings 16 / 16, I1's settings + the knob 4 / 16. Water with the knob: about 1e-11 % per moist step, no NaN.
-**P6 = I1 + the knob**, 200 it, 24 threads: RUNNING when this was written. Its limits were fixed before it started: I1's gate unchanged, P6 in I1's
-place (fed I1 itself, the gate gives I1's verdict, the same four limits missed). Result to follow here.
+**P6 = I1 + the knob**, 200 it, 24 threads, 1289 s, exit 0, no NaN. Limits fixed before it started: I1's gate unchanged, P6 in I1's place (fed I1
+itself, the gate gives I1's verdict, the same four limits missed). **NOT ALL LIMITS MET; the knob stays off (the user, 12-02).**
+
+| (slice k = 87, it 200 unless said) | I1 | P6 | limit |
+|---|---|---|---|
+| meridional zigzag, ice, rest | 0.053 | **0.0188** | 0.05: met |
+| meridional zigzag, cloud, rest, growth it 50 -> 200 | +119 % | **+1.6 %** | +20 %: met |
+| vertical zigzag, ice, rest | 0.267 | **0.245** | W1 + 20 % = 0.265: met |
+| **vertical zigzag, cloud, rest** | 0.0811 | **0.1356** | V1 + 20 % = 0.0805: **NOT MET, worse** |
+| **vertical zigzag, cloud, poles** | -- | **0.0817** | 0.0806: **NOT MET** |
+| **vertical zigzag, ice, poles** | 0.371 | **0.669** (0.667 at it 50, flat) | W1 + 20 % = 0.570: **NOT MET** |
+| cloud at 58 N / S, 13.1 km, it 50 -> 200; at it 200 | +0.0006; 0.072 | +0.0004; 0.041 | 10 % of W1's; 0.09: met |
+| polar ice growth, 86 N 14.6 km; snow into 86 N; \|S_r\| 87 S | 7.5 %; +6.9 %; +6.6 % | 7.5 %; +2.5 %; +2.3 % | met |
+| graupel; water per moist step; air rows drift | 0; -; -0.0041 % | 0; 5.7e-12 %; -0.0041 % | met |
+
+Information, P6 against I1 at it 200: cloud at 13.1 / 14.6 / 16.2 km -27 / -54 / -80 %, ice x7.3 / x5.0 / x1.6, vapour and OLR (138.3) unchanged;
+the largest printed snow rate 14 190 -> 22 030 mm/a (+55 %). The snow into 86 N is 93 mm/d against I1's 44 already at call 25.
+
+- Three of I1's four missed limits are met; the fourth gets worse. The vertical cloud noise away from the poles sits at 14.6 and 16.2 km (42 / 55 % of the
+  sum of squares), **80 % of it in cells of 0.001-0.002 g/kg** (I1 65 %): the CND weight goes to 0 at -37 C, so the liquid layer ends in a thin tail
+  (largest cell: 69 N, 0.1103 / 0.0226 / 0.0011 / 0 g/kg at -4.5 / -17.6 / -33.1 / -50.7 C) that the relative measure, divided by the local value at the
+  0.001 g/kg cutoff, scores high. Without those cells 0.0615 (V1's limit 0.0805) -- a cutoff chosen AFTER the result, so the limit stays NOT MET.
+- The polar vertical ice is a level the rule sets in the first 50 iterations (the re-split), not a growth.
+- Open, not done: a rule without the thin liquid tail (e.g. IFS's quadratic weight), offline first; or a cutoff for the vertical measure agreed beforehand.
 
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 
