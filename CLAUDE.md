@@ -1685,8 +1685,52 @@ with `_K=87`, 16 / 16 output files identical each; the probe's 984 lines identic
 
 **What the interior column shows** (T3, I1's settings + the probe at k = 87, 200 it, 24 threads; 86 N, 14.6 km, it 100 -> 200): ice +0.0000780 g/kg, of
 which SaturationAdjustment deposits +0.0000744 out of vapour that RK4 brings in (+0.0000643, steady), RK4's own ice change +0.0000036; the smoothing 0.
-86 S identical. Hypothesis, under test (T4 = T3 + `ATM_RATE_SCALE=1`): the ice -> snow sink reaches the state only through RK4's rates, scaled far too weak
-(HAD-S-RATES), while the deposition is applied directly.
+86 S identical. Hypothesis then: the ice -> snow sink reaches the state only through RK4's rates, scaled far too weak (HAD-S-RATES), while the
+deposition is applied directly.
+
+### T4 and T5: `ATM_RATE_SCALE=1` on T3's settings (2026-12-02)
+
+Both in python/polarice_2026-12-02 (run4.sh / run5.sh, bin_k = the build of 063ecbd, 24 threads, probe at k = 87; verdict rules verdict4.txt and
+verdict5.txt fixed and hashed BEFORE each run; parse3.py reads the probe). Exit 0, no NaN in either.
+
+**T4 (200 it): the hypothesis as stated is WRONG.** Ice at 86 N, 14.6 km, it 100 -> 200: +0.0000819 g/kg against T3's +0.0000780 (105 %; the rule
+needed <= 50 %). The knob is live (equator cloud at 11.7 km 0.264 -> 0.185 g/kg), and RK4's ice term turns from a source into a sink
+(-0.0000034), but the sink is correctly scaled and SLOW: S_i_au = 1e-3 /s on ~0.6 s per iteration. Estimate written into verdict5.txt: a plateau near
+1e-3 g/kg with an e-folding of ~1700 it.
+
+**T5 (1000 it): the estimate holds up to it 680, then a polar event takes over.** Ice at 86 N, 14.6 km, per 100 it (RK4 sink / SaturationAdjustment /
+net, g/kg; state at the end):
+
+| it | RK4 | SatAdj | net | ice |
+|---|---|---|---|---|
+| 100-200 | -0.0000034 | +0.0000854 | +0.0000819 | 0.000110 |
+| 300-400 | -0.0000183 | +0.0000885 | +0.0000702 | 0.000256 |
+| 500-600 | -0.0000309 | +0.0000910 | +0.0000601 | 0.000380 |
+| 600-700 | -0.0000659 | +0.0102726 | +0.0102067 | 0.010566 |
+| 900-1000 | -0.0008646 | +0.0003674 | -0.0004972 | 0.008997 |
+
+- To it 600 it bends as predicted: 500-600 at 0.73 of the early rate (estimate 0.79); the RK4 sink is ~9 % of the ice per 100 it, early and late;
+  supply / sink = 0.0000910 / 0.088 = 1.0e-3 g/kg, the predicted plateau.
+- **Between it 680 and 700** levels 13-16 (10-15 km) at 86 N cool 2.5-2.8 K (levels 11-12 and 17-18 do not); SaturationAdjustment then condenses
+  0.21 g/kg of vapour into cloud at 10.4 km and deposits 0.010 g/kg of ice at 14.6 km (25x the ice). The cooling is the net of the t smoothing pass
+  and `densities()` (+15.2 / -18.1 K at 14.6 km, the signs reversed at 10.4 km); why that balance moved is NOT traced. It builds up first: snow
+  into 86 N 41 -> 36 mm/d to it 400, then 53 (600), 165 (680), **259.2 = `P_max_flux` at 700**, ~233 at 1000. |S_r| 87 S 9.2 km 0.00021 -> 0.00122.
+- After it the ice decays ~5 % per 100 it (e-folding ~1900 it, the sink's own time scale); new balance ~0.0039 g/kg. 86 S identical to 86 N in every
+  digit (symmetric, not the seam, not thread noise). e/p_sat at 13-18 km stays at most 1.0003.
+- verdict5.txt's ratio is -6.1, which its rule reads as BENDS. Recorded as **the rule did not measure what it was written for**: the late window is
+  the relaxation after the event, not the approach to the plateau.
+
+**And the knob makes the liquid deck rain out** (found in T5; doc/perid_t5_latitude.png in ATHAD). Cos-lat mean cloud-water column 160 -> 113 -> 80
+-> 57 -> 41 -> 29 kg/m2 at it 0 / 200 / 400 / 600 / 800 / 1000, ~16 % per 100 it, from it 0 on; vapour column flat (1243.6 -> 1242.5). The water
+budget closes it: the moist block conserves water, the loss is in RK4 (`rhs_cloud += S_c rate_fac`, S_c = ... - S_c_au - S_ac), total water
+99.94 -> **91.12 %** of the reference (T4: 3.1 % in 200 it; T3 without the knob: cloud 10.82 -> 10.81 %). Rate: `S_ac = c_ac cl Rain^(7/9)` with
+the rain flux on `P_max_flux` below ~10 km (Rain = 3e-3) is 2.6e-3 /s x cl, at 0.6 s per iteration 14.5 % per 100 it, plus 2.4 % from S_c_au: 17 %
+against 16 % seen. **The water lost equals the rain formed** (the `[precip cap]` cut-off + the surface flux) at every window, ratio 1.039-1.042,
+7 000-37 000 mm/d, of which 259.2 mm/d (the cap) reaches the ground as a flux; the rest is in no field. So under `ATM_RATE_SCALE=1` the reported
+precipitation is ~3 % of the real one, and the deck (initCloudIce's 160 kg/m2) is not in balance with its supply (SaturationAdjustment re-condenses
+~4 300 mm/d late in the run). Step 4's water limit (|drift| <= 0.05 %) is broken by T4 and T5; S4 met it without the knob.
+
+T5 wrote no panorama, sphere, cloudview or restart (panorama_print 100000, restart off); a rerun for them was declined.
 
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 
