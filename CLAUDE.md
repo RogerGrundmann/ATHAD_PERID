@@ -1579,6 +1579,56 @@ From it 50, 25 calls, at 13.1 km: ice zigzag 0.102 with all three (cloud 0.0158 
 - Common to both, not fixed by either: the loop splits evaporation and condensation between cloud and ice by TEMPERATURE, whatever the phase limits say. That this is what leaves rows with and
   without ice side by side is likely, not tested. A different rule (a fix 4) is not designed yet.
 
+## Fix 4: one phase rule for `SaturationAdjustment`, compared offline (2026-12-02): fix 6 removes the zigzags; nothing in the model
+
+Register rows HAD-RK-BASE, HAD-S-RATES. python/phase4_2026-12-02 (`cells.cpp` = the 12-01 copy + fixes 4-6, `compare.py`, `draw.py`, `compare.out`), figure
+ATHAD/doc/perid_phase4_draft.png. No model run; same set-up as fixes 2 / 3 (I1's slice, levels 13-18, T reset each call, no smoothing, rain, wind or RK4).
+Fixes 0 / 2 / 3 of the new build give byte-identical output to the 12-01 binary.
+
+Today the phase decision is made in three places that disagree: the loop's target is weighted by the cell's OWN cloud / ice share (so a cell with
+ice and one without, at the same T and p, go to different targets: the two results of the spike), the loop splits each change by T (CND / DEP), and
+`clampAndFade` limits at the ice curve below 0 C and puts the whole excess into cloud above t_00. Candidates, each ONE rule in both steps:
+
+- **fix 4**: limit q_mix = CND q_w + DEP q_i in both, every change split CND / DEP.
+- **fix 5**: fix 4, then the cell's TOTAL condensate re-split: cloud = CND (cloud + ice), ice = DEP (cloud + ice), with the latent heat of fusion.
+- **fix 6**: today's limit (ice curve below 0 C) in both steps (as fix 3), clamp excess split CND / DEP, then the total re-split as in fix 5.
+
+| 25 calls from it 0, 13.1 / 14.6 / 16.2 km | today | fix 3 | fix 4 | fix 5 | fix 6 |
+|---|---|---|---|---|---|
+| mean cloud [g/kg] | 0.0813 / 0.0235 / 0.0018 | 0.0745 / 0.0233 / 0.0032 | 0.0375 / 0.0015 / 0.0020 | 0.0316 / 0.0002 / 0.0002 | 0.0592 / 0.0106 / 0.0003 |
+| mean ice [g/kg] | 0.0021 / 0.0025 / 0.0020 | 0.0005 / 0.0004 / 0.0005 | 0 / 0 / 0.0001 | 0.0059 / 0.0013 / 0.0019 | 0.0158 / 0.0130 / 0.0034 |
+| mean vapour [g/kg] | 0.720 / 0.262 / 0.0662 | 0.728 / 0.264 / 0.0662 | 0.766 / 0.286 / 0.0678 | as fix 4 | as fix 3 |
+| N-S zigzag, cloud | 0.016 / 0.006 / 0.002 | 0.021 / 0.045 / 0.125 | 0.003 / 0.037 / 0.094 | 0.004 / 0.000 / 0.000 | **0.002 / 0.005 / 0.000** |
+| N-S zigzag, ice | 0.102 / 0.020 / 0.035 | 0.39 / 0.35 / 0.23 | 0 / 0 / 0.24 | 0.001 / 0.039 / 0.034 | **0.000 / 0.022 / 0.033** |
+
+(The remaining ice "zigzag" of 0.02-0.03 at 14.6 / 16.2 km in fixes 5 / 6 is the edge of the ice region, the model's own it-50 value is 0.020 / 0.035;
+the figure shows smooth profiles.) From it 50 the same order. All: water to 4e-16 g/kg per call; heat at most 2.6e-7 K (fix 6), 8.8e-6 (fix 5), 6.6e-5 (today).
+Between call 100 and 101 / 102: today 9e-4 / 7e-4 g/kg, fixes 4-6 0 (or 1e-130). Loop not settled within 20 passes in its last call (levels 14-17, of 716):
+fix 6 0 (from it 0) / 56 (from it 50), as fix 3; fixes 4 / 5 85 / 141 -- the state does not change between calls, which cells and how much they hold is not checked.
+
+- **The limit decides the amount.** With q_mix (fixes 4, 5) the vapour stays above ice saturation and 54-94 % of the cloud at 13.1-14.6 km goes. With the ice
+  limit (fix 6) the total condensate is fix 3's (-10 % at 13.1 km against today, vapour +1.2 %).
+- **The total re-split decides the noise.** Splitting only the change (fixes 3, 4) keeps today's composition dependence through the availability fallback (ice used up ->
+  evaporation from cloud), and 16.2 km alternates cell by cell. Re-splitting the total removes it: same T and p, same result.
+- **Fix 6 is the candidate.** Profiles smooth at the spike, the 76 / 77 N edge and the thin cloud at 33 deg; total water as fix 3.
+- **What it costs, not tested:** (1) between -37 and 0 C the phase becomes DIAGNOSTIC: every call overwrites what the ice scheme did to the phase (freezing,
+  deposition, melting at those T); (2) much more ice: at 13.1 km 0.016 against 0.002 g/kg (DEP = 0.35 there), which feeds snow and so the polar rate of
+  HAD-S-RATES; (3) linear CND is today's choice, not checked (IFS used a quadratic). Only a model run answers (1) and (2).
+
+## `ATM_SAT_PHASE_RULE=1` -- one phase rule in `SaturationAdjustment` (fix 6, 2026-12-02), default 0 = off
+
+Register rows HAD-RK-BASE, HAD-S-RATES. The fix 6 of the section above, in `SaturationAdjustment.h` (the comment at `phase_rule` has the rule):
+`adjustSaturation`'s target is `clampAndFade`'s limit (`saturationPressureAuto`, the ice curve below 0 C) instead of the cloud / ice-weighted one;
+`clampAndFade`'s supersaturation removal splits its excess CND / DEP (L_v / L_s) instead of all to cloud above t_00; then, in every cell that can
+hold a condensed phase, the total condensate is re-split cloud = CND (cloud + ice), ice = DEP (cloud + ice), the heat of fusion to T.
+CND = clamp((T - t_00) / (t_0 - t_00)). So the phase is diagnostic between -37 and 0 C, all liquid above 0 C, all ice below -37 C.
+python/phase6_2026-12-02 (`run.sh`, `gate.py` with its checksum).
+
+**Byte check** (2 it, 4 threads, every writer at 2, against `fac4b2e`'s source = the 12-01 runs of python/noimerid_2026-12-01): defaults 16 / 16,
+I1's settings 16 / 16, I1's settings + the knob 4 / 16. Water with the knob: about 1e-11 % per moist step, no NaN.
+**P6 = I1 + the knob**, 200 it, 24 threads: RUNNING when this was written. Its limits were fixed before it started: I1's gate unchanged, P6 in I1's
+place (fed I1 itself, the gate gives I1's verdict, the same four limits missed). Result to follow here.
+
 ## `ATM_TRACE_PROG` -- SO2 and NH3 as prognostic trace gases with rain and ocean sinks (2026-11-28), default 0 = off
 
 Register row PERID-TRACE-CHEM. `atmosphere/TraceGasAtm.h` (the full derivation is its header comment). WHY: SO2 and

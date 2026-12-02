@@ -150,6 +150,21 @@ private:
     static inline const bool keep_cold = [](){
         const char* e = getenv("ATM_SAT_KEEP_COLD"); return !e || atoi(e) != 0; }();
 
+    // ATM_SAT_PHASE_RULE=1 (default 0 = off; fix 6 of 2026-12-02, register rows HAD-RK-BASE, HAD-S-RATES; designed and
+    // compared OFFLINE in python/phase4_2026-12-02, figure ATHAD/doc/perid_phase4_draft.png) -- ONE phase rule in both steps.
+    // Off, the phase is decided in three places that disagree: the loop's target is weighted by the cell's OWN cloud / ice
+    // share (so a cell with ice and one without, at the same T and p, settle differently: the two results of the 58 N spike),
+    // the loop splits each change by T (CND / DEP), and the supersaturation removal below limits at the ice curve and puts
+    // the whole excess into cloud above t_00. With 1:
+    //   adjustSaturation   the target is the SAME limit as the removal, saturationPressureAuto (ice curve below 0 C);
+    //   clampAndFade       the excess is split CND / DEP (cloud / ice) with L_v / L_s, and then in every cell that can hold
+    //                      a condensed phase the TOTAL condensate is re-split, cloud = CND (cloud + ice), ice = DEP (cloud + ice),
+    //                      the heat of fusion going to T. CND = clamp((T - t_00) / (t_0 - t_00)).
+    // So the phase is DIAGNOSTIC between -37 and 0 C (it overwrites what the ice scheme did to the phase there), all liquid
+    // above 0 C and all ice below -37 C. Water is moved, never made or deleted.
+    static inline const bool phase_rule = [](){
+        const char* e = getenv("ATM_SAT_PHASE_RULE"); return e && atoi(e) != 0; }();
+
     // ATM_SATADJ_DIAG=1 -- THE WATER BUDGET OF THIS ROUTINE, CLIP BY CLIP. Print-only, default
     // off: no field is written and no branch below changes; the sums are OpenMP reductions of
     // doubles, so the PRINTED figures can move in their last digits with the thread count while
@@ -454,6 +469,9 @@ private:
                             double q_v_target = (q_sum > 1e-12)
                                 ? (q_c_b * q_sat + q_i_b * q_Ice) / q_sum
                                 : ((T >= m.t_0) ? q_sat : q_Ice);
+                            if (phase_rule)                         // ATM_SAT_PHASE_RULE: clampAndFade's limit
+                                q_v_target = SaturationH2O::saturationMassFraction(
+                                    SaturationH2O::saturationPressureAuto(T), p_local, M_other);
 
                             // Adaptive Newton-damped update. The previous fixed 0.5 under-
                             // relaxation is UNSTABLE when the latent-heat gain
@@ -795,7 +813,17 @@ private:
                         const double T_pre     = T_dim;
                         const double excess = c_row[k] - q_sat;
                         c_row[k] = q_sat;
-                        if (T_dim >= m.t_00) {
+                        if (phase_rule) {                           // ATM_SAT_PHASE_RULE: split CND / DEP
+                            const double CN = std::max(0.0, std::min(1.0,
+                                                  (T_dim - m.t_00) / (m.t_0 - m.t_00)));
+                            const double cp_e = AtmMixture::cp_of(c_row[k], m.co2.x[i][j][k],
+                                                                  T_dim, m.m_comp.M_bg);
+                            cloud_row[k] += CN * excess;
+                            ice_row[k]   += (1.0 - CN) * excess;
+                            T_dim        += (SaturationH2O::latentHeat(T_dim) * CN
+                                           + SaturationH2O::latentHeatSublimation(T_dim) * (1.0 - CN))
+                                          * excess / cp_e;
+                        } else if (T_dim >= m.t_00) {
                             cloud_row[k] += excess;
                             T_dim        += SaturationH2O::latentHeat(T_dim) * excess
                                           / AtmMixture::cp_of(c_row[k], m.co2.x[i][j][k],
@@ -842,6 +870,23 @@ private:
                                 T_dim        = T_pre;
                                 t_row_nd[k]  = T_dim * inv_t_0;
                             }
+                        }
+                    }
+
+                    // ATM_SAT_PHASE_RULE: the total condensate re-split by T, with the heat of fusion.
+                    if (phase_rule) {
+                        const double Q = cloud_row[k] + ice_row[k];
+                        if (Q > 0.0) {
+                            const double CN = std::max(0.0, std::min(1.0,
+                                                  (T_dim - m.t_00) / (m.t_0 - m.t_00)));
+                            const double ice_new = (1.0 - CN) * Q;
+                            T_dim += (SaturationH2O::latentHeatSublimation(T_dim)
+                                    - SaturationH2O::latentHeat(T_dim)) * (ice_new - ice_row[k])
+                                   / AtmMixture::cp_of(c_row[k], m.co2.x[i][j][k], T_dim, m.m_comp.M_bg);
+                            if (T_dim > T_max) T_dim = T_max;
+                            cloud_row[k] = Q - ice_new;
+                            ice_row[k]   = ice_new;
+                            t_row_nd[k]  = T_dim * inv_t_0;
                         }
                     }
 
