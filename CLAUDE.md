@@ -525,6 +525,24 @@ should be re-examined.
   one slice ever runs.
 
 
+## `ATM_SAT_CLAMP_PHASE` -- clampAndFade tests against the Newton loop's curve (ported from ATHAD_COND c9b4756, 2026-12-03), DEFAULT 0
+
+The user's instruction ("port it to both"). In ATHAD_COND's run S4 two levels sat at ~0.4 of saturation holding 24 / 21 g/kg of
+condensate: SaturationAdjustment's Newton loop targets the condensate-weighted curve (LIQUID in a cell holding only cloud water),
+`clampAndFade` tests against `saturationPressureAuto` (ICE below 273.16 K) and condenses the loop's evaporation back into cloud water
+(T >= t_00); `densities()` resets T -- a fixed point (ATHAD_COND CLAUDE.md, same heading). This tree has the same two steps. With
+`ATM_SAT_CLAMP_PHASE=1` the clamp uses the loop's target: the curves weighted by the cloud water and ice the cell holds, and in a
+cell without condensate liquid for T >= t_00, ice below. Where the excess goes is unchanged (`SaturationAdjustment.h`, `clamp_phase`).
+**Inactive with `ATM_SAT_PHASE_RULE=1`**: that rule makes the loop target `saturationPressureAuto` too, so loop and clamp already
+agree (on the ice curve) and the switch would reintroduce the mismatch the other way round.
+
+**Byte check** (python/clamp_2026-12-03, 2 it from scratch, 4 threads, every writer at 2, against a clean build of `42988ca`): unset
+16 / 16 identical; S4's knobs + the switch 2 / 16, and 11 / 16 differ from S4's knobs alone. No NaN.
+
+**Not seen in this tree's runs.** Scan of the latest zonal slices (k = 87) for 236 K <= T < 273.16 K, condensate >= 1 g/kg,
+`HumidityRel` < 90 %: default `run_1000` it 500 -- 645 band cells with condensate, none below 90 %; T5 it 1000 and step-4 S4 it 500 --
+no condensate in the band at all. A precaution here, not a repair of a measured state.
+
 ## `ATM_PROGNOSTIC_T` and `ATM_CONV_ADJ_MOIST` (ported from ATHAD 2026-11-26, default 0)
 
 User: "port ATM_PROGNOSTIC_T to ATHAD_PERID and COND", with the moist option. **Default: the temperature is
