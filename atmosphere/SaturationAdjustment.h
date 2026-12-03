@@ -150,7 +150,7 @@ private:
     static inline const bool keep_cold = [](){
         const char* e = getenv("ATM_SAT_KEEP_COLD"); return !e || atoi(e) != 0; }();
 
-    // ATM_SAT_CLAMP_PHASE (DEFAULT 0 = the old behaviour; ported 2026-12-03 from ATHAD_COND c9b4756) -- clampAndFade's
+    // ATM_SAT_CLAMP_PHASE (DEFAULT 1 since 2026-12-03, the user's instruction; =0 restores the old behaviour; ported 2026-12-03 from ATHAD_COND c9b4756) -- clampAndFade's
     // supersaturation removal tests c against saturationPressureAuto, i.e. the ICE curve below the triple point, but puts the
     // excess into CLOUD WATER wherever T >= t_00; adjustSaturation's Newton loop, called just before, targets the curve of the
     // condensate the cell holds ((q_c*q_liq + q_i*q_ice)/(q_c + q_i)), i.e. LIQUID in a cell with cloud water only. Between 236
@@ -161,7 +161,7 @@ private:
     // unchanged. INACTIVE with ATM_SAT_PHASE_RULE=1: that rule makes the loop target saturationPressureAuto too, so loop and
     // clamp already agree there (on the ice curve), and this switch would reintroduce the mismatch the other way round.
     static inline const bool clamp_phase = [](){
-        const char* e = getenv("ATM_SAT_CLAMP_PHASE"); return e && atoi(e) != 0; }();
+        const char* e = getenv("ATM_SAT_CLAMP_PHASE"); return !e || atoi(e) != 0; }();
 
     // ATM_SAT_PHASE_RULE=1 (default 0 = off; fix 6 of 2026-12-02, register rows HAD-RK-BASE, HAD-S-RATES; designed and
     // compared OFFLINE in python/phase4_2026-12-02, figure ATHAD/doc/perid_phase4_draft.png) -- ONE phase rule in both steps.

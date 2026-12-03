@@ -525,7 +525,12 @@ should be re-examined.
   one slice ever runs.
 
 
-## `ATM_SAT_CLAMP_PHASE` -- clampAndFade tests against the Newton loop's curve (ported from ATHAD_COND c9b4756, 2026-12-03), DEFAULT 0
+## `ATM_SAT_CLAMP_PHASE` -- clampAndFade tests against the Newton loop's curve (ported from ATHAD_COND c9b4756, 2026-12-03), DEFAULT 1 since 2026-12-03 (=0 restores)
+
+**DEFAULT 1 SINCE 2026-12-03** (the user's instruction, "turn it on by default"); `ATM_SAT_CLAMP_PHASE=0` restores the old behaviour.
+**Every number in this file from before it belongs to the old branch.** Byte check (python/clampdef_2026-12-03, 2 it from scratch,
+4 threads, every writer at 2, against the binary of the previous HEAD): `=0` 16 / 16 output files identical; the new default 4 / 16
+identical. No NaN.
 
 The user's instruction ("port it to both"). In ATHAD_COND's run S4 two levels sat at ~0.4 of saturation holding 24 / 21 g/kg of
 condensate: SaturationAdjustment's Newton loop targets the condensate-weighted curve (LIQUID in a cell holding only cloud water),
