@@ -29,6 +29,17 @@ atmosphere sits on it, and that difference is why several of ATHAD_COND's measur
 MEASURED ON IT** — a 60 bar / 513 K world — unless it says otherwise. The code is shared and
 the reasoning travels; the numbers do not.
 
+## `ATM_RK_TRUE` -- a true RK4 (ported from ATHAD 0144e06, 2026-12-05), DEFAULT 1 (=0 restores)
+
+The user's instruction ("port the true RK4 to ATHAD_COND and ATHAD_PERID", then "make it default in all three"). The shipped RK4 in
+`RungeKutta_Atm_Turb.cpp` runs all four stages on one cell and writes in place, so stages 2-4 read neighbours already at n+1 or still
+at n; in ATHAD that broke the N-S symmetry (the RK4 step of iteration 1 alone: u 1.4e-05 of its max; reversing the j sweep with
+`ATM_RK_JREV=1` flipped its sign) and, under `collapse(2)` over (i,j), was a race (thread-count and run-to-run dependence). This
+tree's file was the same code. `ATM_RK_TRUE=1` evaluates each stage's RHS for all interior cells from one state, then updates (same
+base, entry state and clamps; 11 accumulators, ~0.24 GB at im = 41). Here also the SO2 / NH3 tracers of `ATM_TRACE_PROG` (13 fields when on). **Every number in this file from before 2026-12-05
+belongs to the in-place RK4**, reachable with `ATM_RK_TRUE=0`. Checks (`python/rktrue_2026-12-05`, 2 it from scratch, every writer
+at 2): the port with the switch unset against the HEAD before it, with the switch on at 4 against 8 threads, and with `ATM_TRACE_PROG=1` (run.sh); the flip, `ATM_RK_TRUE=0` against the HEAD before and the new default against the switch on (flip.sh) -- results in the commit message. Details and the ATHAD measurements: ATHAD's CLAUDE.md, same heading.
+
 ## Build, run, test
 
 ```bash
